@@ -160,6 +160,105 @@ async function settle() {
   for (let turn = 0; turn < 8; turn += 1) await Promise.resolve()
 }
 
+function createWindowEventTarget() {
+  const listeners = new Map()
+  const bucketKey = (type, capture) => `${type}:${capture === true ? 'capture' : 'bubble'}`
+  return {
+    addEventListener(type, listener, capture) {
+      const key = bucketKey(type, capture)
+      const bucket = listeners.get(key) ?? []
+      if (!bucket.includes(listener)) bucket.push(listener)
+      listeners.set(key, bucket)
+    },
+    removeEventListener(type, listener, capture) {
+      const bucket = listeners.get(bucketKey(type, capture))
+      if (bucket === undefined) return
+      const index = bucket.indexOf(listener)
+      if (index !== -1) bucket.splice(index, 1)
+    },
+    dispatch(type, event) {
+      const ordered = [
+        ...(listeners.get(`${type}:capture`) ?? []),
+        ...(listeners.get(`${type}:bubble`) ?? []),
+      ]
+      for (const listener of [...ordered]) {
+        listener(event)
+        if (event.immediateStopped === true) break
+      }
+      return event
+    },
+    listenerCount(type) {
+      return (listeners.get(`${type}:capture`)?.length ?? 0) + (listeners.get(`${type}:bubble`)?.length ?? 0)
+    },
+  }
+}
+
+function shortcutKeydown(code, options = {}) {
+  return {
+    type: 'keydown',
+    code,
+    key: options.key ?? code.replace(/^Key/, '').toLowerCase(),
+    ctrlKey: options.control === true,
+    altKey: options.alt === true,
+    shiftKey: options.shift === true,
+    metaKey: options.meta === true,
+    repeat: options.repeat === true,
+    isComposing: options.isComposing === true,
+    defaultPrevented: options.defaultPrevented === true,
+    immediateStopped: false,
+    preventDefault() { this.defaultPrevented = true },
+    stopPropagation() { this.propagationStopped = true },
+    stopImmediatePropagation() { this.immediateStopped = true },
+    getModifierState(name) { return name === 'AltGraph' ? options.altGraph === true : false },
+  }
+}
+
+function createShortcutsService() {
+  const fixed = []
+  const disposed = []
+  const recordingCalls = []
+  const catalogListeners = new Set()
+  let catalog = []
+  return {
+    runtime: 'desktop',
+    platform: 'windows',
+    fixed,
+    disposed,
+    recordingCalls,
+    catalog: {
+      getSnapshot() { return catalog },
+      subscribe(listener) {
+        catalogListeners.add(listener)
+        return () => { catalogListeners.delete(listener) }
+      },
+    },
+    setCatalog(rows) {
+      catalog = rows
+      for (const listener of [...catalogListeners]) listener()
+    },
+    registerFixed(command) {
+      fixed.push(command)
+      return () => { disposed.push(command) }
+    },
+    describeBinding(binding) {
+      const modifiers = binding.modifiers.map(modifier => (
+        modifier === 'control' ? 'Ctrl' : modifier === 'alt' ? 'Alt' : modifier === 'shift' ? 'Shift' : 'Meta'
+      ))
+      const key = binding.code.replace(/^Key/, '')
+      return {
+        binding,
+        keys: [...modifiers.flatMap((label, index) => index === 0 ? [label] : ['+', label]), '+', key],
+        issue: null,
+        conflicts: [],
+      }
+    },
+    recording(active) {
+      recordingCalls.push(active)
+      return Promise.resolve()
+    },
+  }
+}
+
 async function createClientHarness(options = {}) {
   const react = createFakeReact()
   const timers = new Map()
@@ -1286,4 +1385,270 @@ test('a text selection outside the composer does not turn the logo into selectio
 
   assert.equal(requests[0].text, draft)
   assert.equal(state.draft, '整段优化')
+})
+
+test('the default Ctrl+P shortcut optimizes the whole composer draft', async () => {
+  const events = createWindowEventTarget()
+  const harness = await createClientHarness({ window: events })
+  const draft = '帮我写一个更好的提示词'
+  const requests = []
+  const session = createSessionProps(async (request) => {
+    requests.push(request)
+    return { ok: true, value: { ok: true, text: '优化后的整段提示词' } }
+  })
+  harness.mount(session.props)
+
+  const event = events.dispatch('keydown', shortcutKeydown('KeyP', { control: true }))
+  assert.equal(event.defaultPrevented, true, 'the matched shortcut consumes the browser default')
+  assert.equal(event.immediateStopped, true, 'the matched shortcut does not reach the composer editor')
+  await settle()
+
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].text, draft)
+  assert.equal(session.state.draft, '优化后的整段提示词')
+  assert.equal(findElement(harness.getTree(), byClass('dsh-prompt-optimizer-feedback')).props.children, 'success')
+})
+
+test('the shortcut optimizes only the selected composer text when a selection exists', async () => {
+  const events = createWindowEventTarget()
+  const harness = await createClientHarness({ window: events })
+  const draft = '请帮我写一份周报，并列出下周计划。'
+  const selected = '写一份周报'
+  const start = draft.indexOf(selected)
+  const requests = []
+  const session = createSelectionSession(async (request) => {
+    requests.push(request)
+    return { ok: true, value: { ok: true, text: '写一份条理清晰的周报' } }
+  }, { draft, selection: { start, end: start + selected.length } })
+  harness.mount(session.props)
+
+  const event = events.dispatch('keydown', shortcutKeydown('KeyP', { control: true }))
+  assert.equal(event.defaultPrevented, true)
+  await settle()
+
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].text, selected, 'only the selected text is sent to the optimization model')
+  assert.equal(session.calls.setDraft.length, 0)
+  assert.equal(session.calls.insertText.length, 1)
+  assert.equal(session.state.draft, '请帮我写一份条理清晰的周报，并列出下周计划。')
+  assert.equal(findElement(harness.getTree(), byClass('dsh-prompt-optimizer-feedback')).props.children, 'successSelection')
+})
+
+test('a saved shortcut replaces Ctrl+P and is the only combination that triggers optimization', async () => {
+  const key = 'dsh.prompt-optimizer.preferences.v1'
+  const events = createWindowEventTarget()
+  const harness = await createClientHarness({
+    window: events,
+    storage: { [key]: JSON.stringify({ shortcut: { code: 'KeyJ', modifiers: ['alt'] } }) },
+  })
+  const requests = []
+  const session = createSessionProps(async (request) => {
+    requests.push(request)
+    return { ok: true, value: { ok: true, text: '自定义快捷键的结果' } }
+  })
+  harness.mount(session.props)
+
+  const defaultEvent = events.dispatch('keydown', shortcutKeydown('KeyP', { control: true }))
+  await settle()
+  assert.equal(requests.length, 0, 'the old default must not run once the user configured another shortcut')
+  assert.equal(defaultEvent.defaultPrevented, false)
+
+  const customEvent = events.dispatch('keydown', shortcutKeydown('KeyJ', { alt: true }))
+  await settle()
+  assert.equal(customEvent.defaultPrevented, true)
+  assert.equal(requests.length, 1)
+  assert.equal(session.state.draft, '自定义快捷键的结果')
+})
+
+test('the shortcut also matches a synthetic keydown that carries only key and modifiers', async () => {
+  const events = createWindowEventTarget()
+  const harness = await createClientHarness({ window: events })
+  const requests = []
+  const session = createSessionProps(async (request) => {
+    requests.push(request)
+    return { ok: true, value: { ok: true, text: '仅按 key 也能触发' } }
+  })
+  harness.mount(session.props)
+  const event = shortcutKeydown('', { key: 'P', control: true })
+  events.dispatch('keydown', event)
+  await settle()
+  assert.equal(event.defaultPrevented, true)
+  assert.equal(requests.length, 1)
+  assert.equal(session.state.draft, '仅按 key 也能触发')
+})
+
+test('the settings recorder saves a custom shortcut, swaps the DSH reservation, and offers reset and clear', async () => {
+  const key = 'dsh.prompt-optimizer.preferences.v1'
+  const events = createWindowEventTarget()
+  const shortcuts = createShortcutsService()
+  const harness = await createClientHarness({ window: events, services: { shortcuts } })
+
+  assert.equal(shortcuts.fixed.length, 1)
+  assert.equal(shortcuts.fixed[0].id, 'promptOptimizer.optimize')
+  assert.equal(shortcuts.fixed[0].group, 'application')
+  assert.equal(shortcuts.fixed[0].bindings[0].code, 'KeyP')
+  assert.equal(shortcuts.fixed[0].bindings[0].modifiers.join(','), 'control')
+  assert.deepEqual([...shortcuts.fixed[0].keys], ['Ctrl', '+', 'P'])
+
+  harness.mountSettings(createSettingsProps())
+  let record = findElement(harness.getTree(), byClass('dsh-po-shortcut-record'))
+  assert.equal(record.props.children, 'Ctrl+P')
+  record.props.onClick()
+  await settle()
+  assert.equal(findElement(harness.getTree(), byClass('dsh-po-shortcut-record')).props['data-recording'], 'true')
+  assert.deepEqual(shortcuts.recordingCalls, [true], 'the native shortcut bridge pauses while recording')
+
+  const recorded = events.dispatch('keydown', shortcutKeydown('KeyJ', { control: true, shift: true }))
+  await settle()
+  assert.equal(recorded.defaultPrevented, true, 'the recorded key is captured instead of running the page')
+  assert.deepEqual(JSON.parse(harness.storage.get(key)).shortcut, { code: 'KeyJ', modifiers: ['control', 'shift'] })
+  record = findElement(harness.getTree(), byClass('dsh-po-shortcut-record'))
+  assert.equal(record.props.children, 'Ctrl+Shift+J')
+  assert.equal(record.props['data-recording'], 'false')
+  assert.equal(shortcuts.fixed.length, 2)
+  assert.equal(shortcuts.disposed.length, 1, 'the previous fixed reservation is released')
+  assert.equal(shortcuts.fixed[1].bindings[0].code, 'KeyJ')
+  assert.equal(shortcuts.fixed[1].bindings[0].modifiers.join(','), 'control,shift')
+  assert.deepEqual(shortcuts.recordingCalls, [true, false])
+
+  harness.unmount()
+  const requests = []
+  const session = createSessionProps(async (request) => {
+    requests.push(request)
+    return { ok: true, value: { ok: true, text: '按自定义快捷键优化' } }
+  })
+  harness.mount(session.props)
+  events.dispatch('keydown', shortcutKeydown('KeyP', { control: true }))
+  await settle()
+  assert.equal(requests.length, 0)
+  events.dispatch('keydown', shortcutKeydown('KeyJ', { control: true, shift: true }))
+  await settle()
+  assert.equal(requests.length, 1)
+  assert.equal(session.state.draft, '按自定义快捷键优化')
+
+  harness.unmount()
+  harness.mountSettings(createSettingsProps())
+  const clear = findElement(harness.getTree(), node => (
+    node.props?.className === 'dsh-po-reset' && node.props?.children === 'settings.shortcut.clear'
+  ))
+  clear.props.onClick()
+  await settle()
+  assert.equal(JSON.parse(harness.storage.get(key)).shortcut, null)
+  assert.equal(shortcuts.fixed.length, 2)
+  assert.equal(shortcuts.disposed.length, 2)
+  assert.equal(findElement(harness.getTree(), byClass('dsh-po-shortcut-record')).props.children, 'settings.shortcut.unset')
+
+  const reset = findElement(harness.getTree(), node => (
+    node.props?.className === 'dsh-po-reset' && node.props?.children === 'settings.shortcut.reset'
+  ))
+  reset.props.onClick()
+  await settle()
+  assert.deepEqual(JSON.parse(harness.storage.get(key)).shortcut, { code: 'KeyP', modifiers: ['control'] })
+  assert.equal(shortcuts.fixed.length, 3)
+  assert.equal(shortcuts.fixed[2].bindings[0].code, 'KeyP')
+  assert.equal(shortcuts.fixed[2].bindings[0].modifiers.join(','), 'control')
+  harness.unmount()
+})
+
+test('shortcut recording rejects modifier-less and editing shortcuts and Esc cancels', async () => {
+  const events = createWindowEventTarget()
+  const harness = await createClientHarness({ window: events })
+  harness.mountSettings(createSettingsProps())
+  findElement(harness.getTree(), byClass('dsh-po-shortcut-record')).props.onClick()
+  await settle()
+
+  events.dispatch('keydown', shortcutKeydown('KeyJ'))
+  await settle()
+  assert.equal(
+    findElement(harness.getTree(), node => node.props?.role === 'alert').props.children,
+    'settings.shortcut.errorModifier',
+  )
+  assert.equal(findElement(harness.getTree(), byClass('dsh-po-shortcut-record')).props['data-recording'], 'true')
+
+  events.dispatch('keydown', shortcutKeydown('KeyC', { control: true }))
+  await settle()
+  assert.equal(
+    findElement(harness.getTree(), node => node.props?.role === 'alert').props.children,
+    'settings.shortcut.errorReserved',
+  )
+
+  events.dispatch('keydown', shortcutKeydown('Escape', { key: 'Escape' }))
+  await settle()
+  assert.equal(findElement(harness.getTree(), byClass('dsh-po-shortcut-record')).props['data-recording'], 'false')
+  assert.equal(harness.storage.has('dsh.prompt-optimizer.preferences.v1'), false)
+  harness.unmount()
+})
+
+test('the shortcut still works when the optimize-prompt button is hidden', async () => {
+  const key = 'dsh.prompt-optimizer.preferences.v1'
+  const events = createWindowEventTarget()
+  const harness = await createClientHarness({
+    window: events,
+    storage: { [key]: JSON.stringify({ showButton: false }) },
+  })
+  const requests = []
+  const session = createSessionProps(async (request) => {
+    requests.push(request)
+    return { ok: true, value: { ok: true, text: '隐藏按钮仍可优化' } }
+  })
+  harness.mount(session.props)
+  assert.equal(harness.getTree(), null)
+
+  events.dispatch('keydown', shortcutKeydown('KeyP', { control: true }))
+  await settle()
+  assert.equal(requests.length, 1)
+  assert.equal(session.state.draft, '隐藏按钮仍可优化')
+})
+
+test('the shortcut ignores repeated, composing, consumed, and mismatched key events', async () => {
+  const events = createWindowEventTarget()
+  const harness = await createClientHarness({ window: events })
+  const requests = []
+  const session = createSessionProps(async (request) => {
+    requests.push(request)
+    return { ok: true, value: { ok: true, text: '一次优化' } }
+  })
+  harness.mount(session.props)
+
+  const ignored = [
+    shortcutKeydown('KeyP', { control: true, repeat: true }),
+    shortcutKeydown('KeyP', { control: true, isComposing: true }),
+    shortcutKeydown('KeyP', { control: true, defaultPrevented: true }),
+    shortcutKeydown('KeyP', { control: true, altGraph: true }),
+    shortcutKeydown('KeyP', { control: true, shift: true }),
+    shortcutKeydown('KeyO', { control: true }),
+  ]
+  for (const event of ignored) events.dispatch('keydown', event)
+  await settle()
+  assert.equal(requests.length, 0)
+  for (const [index, event] of ignored.entries()) {
+    assert.equal(event.defaultPrevented, index === 2, `ignored event ${index} keeps its default state`)
+  }
+
+  events.dispatch('keydown', shortcutKeydown('KeyP', { control: true }))
+  await settle()
+  assert.equal(requests.length, 1)
+})
+
+test('the shortcut is reserved as a fixed DSH action and reports displaced built-in shortcuts', async () => {
+  const events = createWindowEventTarget()
+  const shortcuts = createShortcutsService()
+  shortcuts.setCatalog([{
+    id: 'workspace.files',
+    label: '文件',
+    binding: { code: 'KeyP', modifiers: ['control'] },
+  }])
+  const harness = await createClientHarness({ window: events, services: { shortcuts } })
+  assert.equal(shortcuts.fixed.length, 1)
+  assert.equal(shortcuts.fixed[0].id, 'promptOptimizer.optimize')
+  assert.equal(shortcuts.fixed[0].label(), 'action')
+
+  harness.mountSettings(createSettingsProps())
+  const conflictNote = findElement(harness.getTree(), byClass('dsh-po-shortcut-note'))
+  assert.equal(conflictNote.props.children, 'settings.shortcut.conflict')
+
+  shortcuts.setCatalog([])
+  await settle()
+  assert.equal(findElement(harness.getTree(), byClass('dsh-po-shortcut-note')), undefined)
+  harness.unmount()
 })

@@ -25,6 +25,19 @@ window.__ModuleLoader__.load({
       'attachment-invalid', 'attachment-unavailable', 'attachment-unsupported', 'attachment-too-large',
       'timeout', 'truncated', 'empty-result', 'incomplete', 'failed',
     ])
+    const DEFAULT_SHORTCUT = Object.freeze({ code: 'KeyP', modifiers: Object.freeze(['control']) })
+    const SHORTCUT_COMMAND_ID = 'promptOptimizer.optimize'
+    const SHORTCUT_MODIFIER_ORDER = ['control', 'alt', 'shift', 'meta']
+    const SHORTCUT_CODE_PATTERN = /^(?:Key[A-Z]|Digit[0-9]|F(?:[1-9]|1[0-9]|2[0-4])|Slash|Comma|Period|Backslash|Backquote|Minus|Equal|BracketLeft|BracketRight|Semicolon|Quote|Enter|Escape|Space|Tab|Backspace|Delete|ArrowUp|ArrowDown|ArrowLeft|ArrowRight)$/
+    const SHORTCUT_KEY_LABELS = {
+      Slash: '/', Comma: ',', Period: '.', Backslash: '\\', Backquote: '`', Minus: '-', Equal: '=',
+      BracketLeft: '[', BracketRight: ']', Semicolon: ';', Quote: "'", Enter: 'Enter', Escape: 'Esc',
+      Space: 'Space', Tab: 'Tab', Backspace: 'Backspace', Delete: 'Delete',
+      ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→',
+    }
+    const SHORTCUT_MODIFIER_LABELS = { control: 'Ctrl', alt: 'Alt', shift: 'Shift', meta: 'Meta' }
+    const SHORTCUT_MODAL_SELECTOR = '[role="dialog"][aria-modal="true"], [data-menu-popup], [role="menu"]'
+    const EMPTY_SHORTCUT_CATALOG = Object.freeze([])
 
     const zh = {
       action: '优化提示词',
@@ -112,6 +125,19 @@ window.__ModuleLoader__.load({
       'settings.hint.lengthWarning': '文字过长可能影响显示效果，建议保持简洁。',
       'settings.hint.reset': '恢复默认',
       'settings.hint.requiresButton': '请先开启“显示优化提示词按钮”。',
+      'settings.shortcut.group': '快捷键',
+      'settings.shortcut.label': '优化提示词快捷键',
+      'settings.shortcut.description': '默认 Ctrl+P。未划选文本时优化整段草稿；在输入框中划选文本后，只优化并替换选中内容。点击右侧按钮可录制新的快捷键；即使关闭了优化提示词按钮，快捷键仍可用。',
+      'settings.shortcut.recording': '请按快捷键…',
+      'settings.shortcut.recordingHint': '请按下新的组合键，按 Esc 取消。',
+      'settings.shortcut.unset': '未设置',
+      'settings.shortcut.reset': '恢复默认',
+      'settings.shortcut.clear': '清除',
+      'settings.shortcut.conflict': '与 DSH 快捷键「{commands}」冲突：提示词优化会优先响应；如需保留它，请在 DSH 的快捷键设置中为它另设组合键。',
+      'settings.shortcut.conflictSeparator': '、',
+      'settings.shortcut.errorModifier': '快捷键至少需要 Ctrl、Alt 或 Meta 中的一个修饰键。',
+      'settings.shortcut.errorInvalid': '该按键不能用作快捷键，请换一个组合键。',
+      'settings.shortcut.errorReserved': '该组合键属于常用编辑快捷键，请换一个组合键。',
     }
 
     const en = {
@@ -200,6 +226,19 @@ window.__ModuleLoader__.load({
       'settings.hint.lengthWarning': 'Very long text may display poorly. Keep it concise.',
       'settings.hint.reset': 'Reset to default',
       'settings.hint.requiresButton': 'Turn on “Show the optimize-prompt button” first.',
+      'settings.shortcut.group': 'Keyboard shortcut',
+      'settings.shortcut.label': 'Optimize-prompt shortcut',
+      'settings.shortcut.description': 'Defaults to Ctrl+P. Without a selection it optimizes the whole draft; with composer text selected it optimizes and replaces only that selection. Click the button on the right to record a new shortcut. The shortcut keeps working even when the optimize-prompt button is hidden.',
+      'settings.shortcut.recording': 'Press shortcut…',
+      'settings.shortcut.recordingHint': 'Press the new key combination. Press Esc to cancel.',
+      'settings.shortcut.unset': 'Not set',
+      'settings.shortcut.reset': 'Reset to default',
+      'settings.shortcut.clear': 'Clear',
+      'settings.shortcut.conflict': 'Conflicts with the DSH shortcut “{commands}”: prompt optimization takes priority. To keep using it, assign it a different combination in DSH’s keyboard shortcut settings.',
+      'settings.shortcut.conflictSeparator': ', ',
+      'settings.shortcut.errorModifier': 'Use at least one of Ctrl, Alt, or Meta in the shortcut.',
+      'settings.shortcut.errorInvalid': 'This key cannot be used in a shortcut. Try another combination.',
+      'settings.shortcut.errorReserved': 'That combination is reserved for common editing actions. Choose another one.',
     }
 
     // A direct, strict-shaped descriptor: the Host Gateway supplies SRC method
@@ -474,6 +513,155 @@ window.__ModuleLoader__.load({
         && left.provider === right.provider && left.model === right.model)
     }
 
+    function cloneShortcut(shortcut) {
+      return shortcut === null ? null : { code: shortcut.code, modifiers: [...shortcut.modifiers] }
+    }
+
+    /*
+     * A shortcut is stored as a physical KeyboardEvent.code plus an exact set
+     * of modifiers, matching the identity DSH itself uses. Null is an explicit
+     * "no shortcut"; a missing value keeps the Ctrl+P default.
+     */
+    function shortcutProblem(shortcut) {
+      if (shortcut === null || typeof shortcut !== 'object') return 'Invalid'
+      if (typeof shortcut.code !== 'string' || !SHORTCUT_CODE_PATTERN.test(shortcut.code)) return 'Invalid'
+      const { modifiers } = shortcut
+      if (!Array.isArray(modifiers) || modifiers.length > SHORTCUT_MODIFIER_ORDER.length) return 'Invalid'
+      const unique = new Set(modifiers)
+      if (unique.size !== modifiers.length || !modifiers.every(modifier => SHORTCUT_MODIFIER_ORDER.includes(modifier))) {
+        return 'Invalid'
+      }
+      if (!modifiers.includes('control') && !modifiers.includes('alt') && !modifiers.includes('meta')) return 'Modifier'
+      const primaryOnly = modifiers.length === 1 && (modifiers[0] === 'control' || modifiers[0] === 'meta')
+      const primaryShift = modifiers.length === 2
+        && (modifiers.includes('control') || modifiers.includes('meta')) && modifiers.includes('shift')
+      if (primaryOnly && ['KeyC', 'KeyV', 'KeyX', 'KeyZ', 'KeyY', 'KeyA'].includes(shortcut.code)) return 'Reserved'
+      if (primaryShift && ['KeyC', 'KeyV', 'KeyX', 'KeyZ', 'KeyA'].includes(shortcut.code)) return 'Reserved'
+      return null
+    }
+
+    function normalizeShortcut(value) {
+      if (value === undefined) return cloneShortcut(DEFAULT_SHORTCUT)
+      if (value === null) return null
+      if (typeof value !== 'object' || Array.isArray(value) || !Array.isArray(value.modifiers)) {
+        return cloneShortcut(DEFAULT_SHORTCUT)
+      }
+      const present = new Set(value.modifiers)
+      const candidate = {
+        code: value.code,
+        modifiers: SHORTCUT_MODIFIER_ORDER.filter(modifier => present.has(modifier)),
+      }
+      if (shortcutProblem(candidate) !== null) return cloneShortcut(DEFAULT_SHORTCUT)
+      return candidate
+    }
+
+    function sameShortcut(left, right) {
+      if (left === right) return true
+      if (left === null || left === undefined || right === null || right === undefined) return false
+      return left.code === right.code && left.modifiers.length === right.modifiers.length
+        && left.modifiers.every((modifier, index) => modifier === right.modifiers[index])
+    }
+
+    function shortcutFromKeyboardEvent(event) {
+      if (event === null || typeof event !== 'object') return null
+      let code = typeof event.code === 'string' && SHORTCUT_CODE_PATTERN.test(event.code)
+        ? event.code
+        : shortcutCodeFromKey(event.key)
+      if (code === null || !SHORTCUT_CODE_PATTERN.test(code)) return null
+      return {
+        code,
+        modifiers: SHORTCUT_MODIFIER_ORDER.filter(modifier => (
+          modifier === 'control' ? event.ctrlKey === true
+            : modifier === 'alt' ? event.altKey === true
+              : modifier === 'shift' ? event.shiftKey === true
+                : event.metaKey === true
+        )),
+      }
+    }
+
+    /**
+     * Derive a physical code from KeyboardEvent.key for synthetic events that
+     * carry no usable code. Real keyboard input always matches on event.code.
+     */
+    function shortcutCodeFromKey(key) {
+      if (typeof key !== 'string') return null
+      if (key.length === 1) {
+        const upper = key.toUpperCase()
+        if (upper >= 'A' && upper <= 'Z') return `Key${upper}`
+        if (key >= '0' && key <= '9') return `Digit${key}`
+      }
+      if (/^F(?:[1-9]|1[0-9]|2[0-4])$/.test(key)) return key
+      const named = {
+        '/': 'Slash', ',': 'Comma', '.': 'Period', '\\': 'Backslash', '`': 'Backquote', '-': 'Minus', '=': 'Equal',
+        '[': 'BracketLeft', ']': 'BracketRight', ';': 'Semicolon', "'": 'Quote', Enter: 'Enter', Escape: 'Escape',
+        ' ': 'Space', Spacebar: 'Space', Tab: 'Tab', Backspace: 'Backspace', Delete: 'Delete',
+        ArrowUp: 'ArrowUp', ArrowDown: 'ArrowDown', ArrowLeft: 'ArrowLeft', ArrowRight: 'ArrowRight',
+      }
+      return named[key] ?? null
+    }
+
+    function eventMatchesShortcut(shortcut, event) {
+      if (event.code === shortcut.code) return true
+      if (typeof event.code === 'string' && event.code !== '' && event.code !== 'Unidentified') return false
+      return shortcutCodeFromKey(event.key) === shortcut.code
+    }
+
+    function shortcutKeyLabel(code) {
+      if (Object.prototype.hasOwnProperty.call(SHORTCUT_KEY_LABELS, code)) return SHORTCUT_KEY_LABELS[code]
+      if (code.startsWith('Key')) return code.slice(3)
+      if (code.startsWith('Digit')) return code.slice(5)
+      return code
+    }
+
+    function formatShortcut(shortcut) {
+      if (shortcut === null) return ''
+      return [
+        ...shortcut.modifiers.map(modifier => SHORTCUT_MODIFIER_LABELS[modifier] ?? modifier),
+        shortcutKeyLabel(shortcut.code),
+      ].join('+')
+    }
+
+    /** Keycap tokens in the same Ctrl + P shape the host shortcut reference uses. */
+    function shortcutKeycaps(shortcut) {
+      const modifiers = shortcut.modifiers.map(modifier => SHORTCUT_MODIFIER_LABELS[modifier] ?? modifier)
+      return [...modifiers.flatMap((label, index) => index === 0 ? [label] : ['+', label]), '+', shortcutKeyLabel(shortcut.code)]
+    }
+
+    function toShortcutBinding(shortcut) {
+      return { code: shortcut.code, modifiers: [...shortcut.modifiers] }
+    }
+
+    function shortcutCatalogKeys(shortcut, shortcuts) {
+      try {
+        if (shortcuts !== null && shortcuts !== undefined && typeof shortcuts.describeBinding === 'function') {
+          const described = shortcuts.describeBinding(toShortcutBinding(shortcut))
+          if (described !== null && described !== undefined && Array.isArray(described.keys) && described.keys.length > 0) {
+            return [...described.keys]
+          }
+        }
+      } catch (_error) { /* fall back to the built-in keycap shape */ }
+      return shortcutKeycaps(shortcut)
+    }
+
+    function sameShortcutBinding(binding, shortcut) {
+      if (binding === null || typeof binding !== 'object' || shortcut === null) return false
+      if (binding.code !== shortcut.code || binding.secondCode !== undefined) return false
+      if (!Array.isArray(binding.modifiers) || binding.modifiers.length !== shortcut.modifiers.length) return false
+      return shortcut.modifiers.every(modifier => binding.modifiers.includes(modifier))
+    }
+
+    /** Built-in commands whose effective binding is displaced by this plugin's reservation. */
+    function conflictingShortcutLabels(catalog, shortcut) {
+      if (shortcut === null || !Array.isArray(catalog)) return []
+      const labels = []
+      for (const row of catalog) {
+        if (row === null || typeof row !== 'object' || row.id === SHORTCUT_COMMAND_ID) continue
+        if (!sameShortcutBinding(row.binding, shortcut)) continue
+        if (typeof row.label === 'string' && row.label !== '' && !labels.includes(row.label)) labels.push(row.label)
+      }
+      return labels
+    }
+
     function normalizePreferences(value) {
       const input = value !== null && typeof value === 'object' ? value : {}
       return {
@@ -486,6 +674,7 @@ window.__ModuleLoader__.load({
         hintText: typeof input.hintText === 'string'
           ? input.hintText.replace(/\r\n?/g, '\n')
           : '',
+        shortcut: normalizeShortcut(input.shortcut),
       }
     }
 
@@ -515,7 +704,8 @@ window.__ModuleLoader__.load({
             && next.showButton === snapshot.showButton
             && next.showHint === snapshot.showHint
             && sameOptimizerModel(next.optimizerModel, snapshot.optimizerModel)
-            && next.hintText === snapshot.hintText) return
+            && next.hintText === snapshot.hintText
+            && sameShortcut(next.shortcut, snapshot.shortcut)) return
           snapshot = next
           try {
             window.localStorage.setItem(PREFERENCES_KEY, JSON.stringify(snapshot))
@@ -589,6 +779,78 @@ window.__ModuleLoader__.load({
         console.error('prompt-optimizer: selection optimization request failed:', error)
         return false
       }
+    }
+
+    /*
+     * The keyboard shortcut is registered once for the whole client and has to
+     * pick the mounted composer it belongs to. Each mounted OptimizePromptButton
+     * publishes an entry while it is alive; the main-view session wins, and a
+     * lone composer (the usual case) is always the target.
+     */
+    const shortcutOptimizeRequests = new Map()
+    let shortcutRecordingActive = false
+    let shortcutRecorderBridge = null
+
+    function resolveShortcutOptimizeRequest(sessions) {
+      if (shortcutOptimizeRequests.size === 0) return undefined
+      let mainViewId
+      try {
+        const byId = sessions?.list?.getSnapshot?.()?.byId
+        if (byId !== null && typeof byId === 'object') {
+          for (const [id, row] of Object.entries(byId)) {
+            if (row !== null && typeof row === 'object' && (row.retainedBy?.mainView ?? 0) > 0) {
+              mainViewId = id
+              break
+            }
+          }
+        }
+      } catch (_error) { mainViewId = undefined }
+      if (mainViewId !== undefined) {
+        const request = shortcutOptimizeRequests.get(mainViewId)
+        if (request !== undefined) return request
+      }
+      for (const request of shortcutOptimizeRequests.values()) return request
+      return undefined
+    }
+
+    function hasOpenShortcutModal() {
+      try {
+        return typeof document !== 'undefined' && typeof document.querySelector === 'function'
+          && document.querySelector(SHORTCUT_MODAL_SELECTOR) !== null
+      } catch (_error) {
+        return false
+      }
+    }
+
+    /*
+     * Window-capture keydown handler for the configured shortcut. DSH's own
+     * configurable commands cannot claim the same combination because the
+     * shortcut is reserved as a fixed action: a colliding built-in command is
+     * disabled in DSH's registry, so the native Desktop bridge does not consume
+     * the key and the DOM event reaches this handler on every runtime.
+     */
+    function handleShortcutKeyDown(event, sessions) {
+      if (shortcutRecordingActive) return
+      if (event === null || typeof event !== 'object') return
+      if (event.defaultPrevented === true || event.repeat === true || event.isComposing === true
+        || event.keyCode === 229 || event.key === 'Dead') return
+      try {
+        if (typeof event.getModifierState === 'function' && event.getModifierState('AltGraph')) return
+      } catch (_error) { /* no modifier state available */ }
+      const shortcut = preferences.getSnapshot().shortcut
+      if (shortcut === null) return
+      if (!eventMatchesShortcut(shortcut, event)) return
+      if ((event.ctrlKey === true) !== shortcut.modifiers.includes('control')
+        || (event.altKey === true) !== shortcut.modifiers.includes('alt')
+        || (event.shiftKey === true) !== shortcut.modifiers.includes('shift')
+        || (event.metaKey === true) !== shortcut.modifiers.includes('meta')) return
+      if (hasOpenShortcutModal()) return
+      const request = resolveShortcutOptimizeRequest(sessions)
+      if (request === undefined) return
+      if (typeof event.preventDefault === 'function') event.preventDefault()
+      if (typeof event.stopPropagation === 'function') event.stopPropagation()
+      if (typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation()
+      request()
     }
 
     const styles = `
@@ -743,6 +1005,7 @@ window.__ModuleLoader__.load({
       const latest = useRef({ input, locked, sessionId, inputActions, modelSelection, prefs })
       const feedbackSessionRef = useRef(sessionId)
       const selectionRequestRef = useRef(null)
+      const shortcutRequestRef = useRef(null)
       latest.current = { input, locked, sessionId, inputActions, modelSelection, prefs }
       useLayoutEffect(() => {
         // Keep the logo in its usual toolbar slot while loading. Reporting the
@@ -805,7 +1068,7 @@ window.__ModuleLoader__.load({
         // A selection optimization can be started from the context menu while
         // the toolbar button is hidden, so only the button-owned whole-draft
         // flow depends on the button still being enabled.
-        if (!now.prefs.showButton && job.source.selection === null) return
+        if (!now.prefs.showButton && job.source.selection === null && job.source.entry !== 'shortcut') return
         const outcome = job.outcome
         if (outcome === undefined) return
         if (outcome.type === 'error') {
@@ -932,7 +1195,7 @@ window.__ModuleLoader__.load({
        * selection it captured when it opened. No usable selection keeps the
        * original whole-draft behavior.
        */
-      const launchOptimization = useCallback((requestedSelection) => {
+      const launchOptimization = useCallback((requestedSelection, entry = 'button') => {
         const before = latest.current
         const activeSessionId = before.sessionId
         if (optimizeJobs.has(activeSessionId)) return false
@@ -959,6 +1222,7 @@ window.__ModuleLoader__.load({
           injectContext: before.prefs.injectContext,
           parseFiles: before.prefs.parseFiles,
           attachmentSignature: attachmentSignature(before.input),
+          entry,
         }
         const job = {
           sessionId: activeSessionId,
@@ -1028,12 +1292,21 @@ window.__ModuleLoader__.load({
       }, [loading, launchOptimization, resetFeedback, syncJob])
 
       selectionRequestRef.current = (selection) => { launchOptimization(selection) }
+      shortcutRequestRef.current = () => { launchOptimization(null, 'shortcut') }
 
       useEffect(() => {
         const handler = (selection) => { selectionRequestRef.current?.(selection) }
         selectionOptimizeRequests.set(sessionId, handler)
         return () => {
           if (selectionOptimizeRequests.get(sessionId) === handler) selectionOptimizeRequests.delete(sessionId)
+        }
+      }, [sessionId])
+
+      useEffect(() => {
+        const handler = () => { shortcutRequestRef.current?.() }
+        shortcutOptimizeRequests.set(sessionId, handler)
+        return () => {
+          if (shortcutOptimizeRequests.get(sessionId) === handler) shortcutOptimizeRequests.delete(sessionId)
         }
       }, [sessionId])
 
@@ -1206,13 +1479,26 @@ window.__ModuleLoader__.load({
       .dsh-po-model-note--error { color: var(--dsw-alias-state-error-primary); }
       .dsh-po-model-retry { margin-left: 4px; padding: 0 2px; border: 0; background: transparent; color: var(--dsw-alias-link, var(--dsw-alias-brand-primary)); font: inherit; font-size: 12px; line-height: 18px; cursor: pointer; text-decoration: underline; }
       .dsh-po-model-retry:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
+      .dsh-po-shortcut-row { align-items: flex-start; }
+      .dsh-po-shortcut-controls { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; max-width: 55%; }
+      .dsh-po-shortcut-record { box-sizing: border-box; min-width: 108px; height: 36px; padding: 0 12px; border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md, 8px); background: var(--dsw-alias-bg-module-platform, var(--dsw-alias-bg-layer-2)); color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; line-height: 22px; font-weight: 500; white-space: nowrap; cursor: pointer; transition: border-color 120ms ease, background-color 120ms ease; }
+      @media (hover: hover) {
+        .dsh-po-shortcut-record:hover { border-color: var(--dsw-alias-border-l3, var(--dsw-alias-border-l2)); background: var(--dsw-alias-interactive-bg-hover); }
+      }
+      .dsh-po-shortcut-record[data-recording='true'] { border-color: var(--dsw-alias-brand-primary); background: var(--dsw-alias-interactive-bg-hover); }
+      .dsh-po-shortcut-record:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-brand-primary)); outline-offset: 2px; }
+      .dsh-po-shortcut-actions { display: flex; align-items: center; gap: 12px; }
+      .dsh-po-shortcut-note { margin-top: 2px; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+      .dsh-po-shortcut-note--error { color: var(--dsw-alias-state-error-primary); }
       @media (max-width: 767px) {
         .dsh-po-settings-row { flex-wrap: wrap; gap: 12px; }
         .dsh-po-model-picker { flex: 1 1 100%; width: 100%; max-width: none; }
+        .dsh-po-shortcut-controls { align-items: flex-start; max-width: none; }
       }
       @media (prefers-reduced-motion: reduce) {
         .dsh-po-switch-thumb { transition: none; }
         .dsh-po-select-chevron { transition: none; }
+        .dsh-po-shortcut-record { transition: none; }
       }
     `
 
@@ -1549,6 +1835,90 @@ window.__ModuleLoader__.load({
         observer.observe(field)
         return () => { observer.disconnect() }
       }, [prefs.hintText, hintTextEditable, resizeHintInput])
+      const shortcut = prefs.shortcut
+      const shortcutCatalogStore = shortcutRecorderBridge !== null && shortcutRecorderBridge !== undefined
+        ? shortcutRecorderBridge.catalog
+        : undefined
+      const subscribeShortcutCatalog = useCallback((listener) => {
+        if (shortcutCatalogStore === undefined || shortcutCatalogStore === null
+          || typeof shortcutCatalogStore.subscribe !== 'function') return () => {}
+        return shortcutCatalogStore.subscribe(listener)
+      }, [shortcutCatalogStore])
+      const getShortcutCatalogSnapshot = useCallback(() => (
+        shortcutCatalogStore !== undefined && shortcutCatalogStore !== null
+          && typeof shortcutCatalogStore.getSnapshot === 'function'
+          ? shortcutCatalogStore.getSnapshot()
+          : EMPTY_SHORTCUT_CATALOG
+      ), [shortcutCatalogStore])
+      const shortcutCatalog = useSyncExternalStore(
+        subscribeShortcutCatalog, getShortcutCatalogSnapshot, getShortcutCatalogSnapshot,
+      )
+      const [shortcutRecording, setShortcutRecording] = useState(false)
+      const [shortcutError, setShortcutError] = useState('')
+      const stopShortcutRecording = useCallback(() => {
+        setShortcutRecording(false)
+        setShortcutError('')
+      }, [])
+      const startShortcutRecording = useCallback(() => {
+        setShortcutError('')
+        setShortcutRecording(true)
+      }, [])
+      useLayoutEffect(() => {
+        if (!shortcutRecording) return undefined
+        if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined
+        shortcutRecordingActive = true
+        const bridge = shortcutRecorderBridge
+        const setNativeRecording = (active) => {
+          if (bridge === null || bridge === undefined || bridge.runtime !== 'desktop'
+            || typeof bridge.recording !== 'function') return
+          try {
+            const result = bridge.recording(active)
+            if (result !== null && typeof result === 'object' && typeof result.catch === 'function') result.catch(() => {})
+          } catch (_error) { /* the DOM recorder still works without the native bridge */ }
+        }
+        setNativeRecording(true)
+        const handleKeyDown = (event) => {
+          if (event === null || typeof event !== 'object') return
+          if (event.isComposing === true || event.keyCode === 229 || event.key === 'Dead') return
+          if (typeof event.preventDefault === 'function') event.preventDefault()
+          if (typeof event.stopPropagation === 'function') event.stopPropagation()
+          if (typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation()
+          if (event.key === 'Control' || event.key === 'Shift' || event.key === 'Alt' || event.key === 'Meta'
+            || event.key === 'AltGraph' || event.key === 'CapsLock' || event.key === 'OS') return
+          try {
+            if (typeof event.getModifierState === 'function' && event.getModifierState('AltGraph')) return
+          } catch (_error) { /* no modifier state available */ }
+          if (event.key === 'Escape' && event.ctrlKey !== true && event.altKey !== true && event.metaKey !== true) {
+            stopShortcutRecording()
+            return
+          }
+          const candidate = shortcutFromKeyboardEvent(event)
+          if (candidate === null) {
+            setShortcutError('Invalid')
+            return
+          }
+          const problem = shortcutProblem(candidate)
+          if (problem !== null) {
+            setShortcutError(problem)
+            return
+          }
+          preferences.update({ shortcut: candidate })
+          stopShortcutRecording()
+        }
+        window.addEventListener('keydown', handleKeyDown, true)
+        return () => {
+          window.removeEventListener('keydown', handleKeyDown, true)
+          shortcutRecordingActive = false
+          setNativeRecording(false)
+        }
+      }, [shortcutRecording, stopShortcutRecording])
+      const shortcutLabel = shortcut === null ? t('settings.shortcut.unset') : formatShortcut(shortcut)
+      const shortcutConflicts = conflictingShortcutLabels(shortcutCatalog, shortcut)
+      const shortcutConflictText = shortcutConflicts.length === 0
+        ? ''
+        : t('settings.shortcut.conflict', {
+          commands: shortcutConflicts.join(t('settings.shortcut.conflictSeparator')),
+        })
       return h('div', { className: 'dsh-po-settings' },
         h('style', null, settingsStyles),
         h('header', { className: 'dsh-po-settings-header' },
@@ -1630,7 +2000,54 @@ window.__ModuleLoader__.load({
                     className: 'dsh-po-reset',
                     disabled: prefs.hintText === '' || !hintTextEditable,
                     onClick: () => preferences.update({ hintText: '' }),
-                  }, t('settings.hint.reset'))))))))
+                  }, t('settings.hint.reset')))))),
+        h('section', { className: 'dsh-po-settings-group', 'aria-labelledby': `${id}-shortcut-group` },
+          h('h3', { id: `${id}-shortcut-group`, className: 'dsh-po-settings-group-title' }, t('settings.shortcut.group')),
+          h('div', { className: 'dsh-po-settings-card' },
+            h('div', { className: 'dsh-po-settings-row dsh-po-shortcut-row' },
+              h('div', { className: 'dsh-po-settings-row-text' },
+                h('div', { className: 'dsh-po-settings-row-title' }, t('settings.shortcut.label')),
+                h('div', { className: 'dsh-po-settings-row-desc' }, t('settings.shortcut.description')),
+                shortcutRecording
+                  ? h('div', { className: 'dsh-po-shortcut-note', role: 'status' }, t('settings.shortcut.recordingHint'))
+                  : null,
+                shortcutError === ''
+                  ? null
+                  : h('div', { className: 'dsh-po-shortcut-note dsh-po-shortcut-note--error', role: 'alert' },
+                    t(`settings.shortcut.error${shortcutError}`)),
+                shortcutConflictText === ''
+                  ? null
+                  : h('div', { className: 'dsh-po-shortcut-note' }, shortcutConflictText)),
+              h('div', { className: 'dsh-po-shortcut-controls' },
+                h('button', {
+                  type: 'button',
+                  className: 'dsh-po-shortcut-record',
+                  'data-recording': shortcutRecording ? 'true' : 'false',
+                  'aria-pressed': shortcutRecording ? 'true' : 'false',
+                  onClick: () => {
+                    if (shortcutRecording) stopShortcutRecording()
+                    else startShortcutRecording()
+                  },
+                }, shortcutRecording ? t('settings.shortcut.recording') : shortcutLabel),
+                h('div', { className: 'dsh-po-shortcut-actions' },
+                  h('button', {
+                    type: 'button',
+                    className: 'dsh-po-reset',
+                    disabled: sameShortcut(shortcut, DEFAULT_SHORTCUT),
+                    onClick: () => {
+                      stopShortcutRecording()
+                      preferences.update({ shortcut: cloneShortcut(DEFAULT_SHORTCUT) })
+                    },
+                  }, t('settings.shortcut.reset')),
+                  h('button', {
+                    type: 'button',
+                    className: 'dsh-po-reset',
+                    disabled: shortcut === null,
+                    onClick: () => {
+                      stopShortcutRecording()
+                      preferences.update({ shortcut: null })
+                    },
+                  }, t('settings.shortcut.clear')))))))))
     }
 
     function SettingsSectionIcon({ size = 16 }) {
@@ -1965,6 +2382,73 @@ window.__ModuleLoader__.load({
                 ]
               },
             }), 'prompt optimizer: selection context menu')
+          }
+          scope.effect(() => {
+            if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined
+            const handler = (event) => { handleShortcutKeyDown(event, scope.get('sessions')) }
+            window.addEventListener('keydown', handler, true)
+            return () => { window.removeEventListener('keydown', handler, true) }
+          }, 'prompt optimizer: keyboard shortcut')
+
+          /*
+           * Register the configured shortcut as a fixed DSH action so DSH
+           * reserves it against its own editable commands. When a built-in
+           * default collides (Ctrl+P is DSH's files shortcut on Desktop), the
+           * built-in command becomes conflicted and the native bridge leaves
+           * the combination to the DOM, where our capture handler runs.
+           * Customization itself lives in Settings → Prompt optimizer.
+           */
+          const installShortcutReservation = (targetScope, shortcuts) => {
+            if (shortcuts === undefined || shortcuts === null || typeof shortcuts.registerFixed !== 'function') return
+            if (shortcutRecorderBridge === null) shortcutRecorderBridge = shortcuts
+            targetScope.effect(() => {
+              let dispose = null
+              let lastKey = null
+              let active = true
+              const release = () => {
+                if (typeof dispose !== 'function') return
+                const current = dispose
+                dispose = null
+                try { current() } catch (_error) { /* already released */ }
+              }
+              const sync = () => {
+                if (!active) return
+                const shortcut = preferences.getSnapshot().shortcut
+                const key = shortcut === null ? '' : `${shortcut.code}|${shortcut.modifiers.join(',')}`
+                if (key === lastKey) return
+                lastKey = key
+                release()
+                if (shortcut === null) return
+                try {
+                  dispose = shortcuts.registerFixed({
+                    id: SHORTCUT_COMMAND_ID,
+                    label: () => targetScope.locale.bind(NS)('action'),
+                    keys: shortcutCatalogKeys(shortcut, shortcuts),
+                    bindings: [toShortcutBinding(shortcut)],
+                    group: 'application',
+                  })
+                } catch (error) {
+                  dispose = null
+                  console.warn('prompt-optimizer: could not reserve the keyboard shortcut:', error)
+                }
+              }
+              sync()
+              const unsubscribe = preferences.subscribe(sync)
+              return () => {
+                active = false
+                unsubscribe()
+                release()
+                if (shortcutRecorderBridge === shortcuts) shortcutRecorderBridge = null
+              }
+            }, 'prompt optimizer: shortcut reservation')
+          }
+          const shortcutsNow = scope.get('shortcuts')
+          if (shortcutsNow !== undefined && shortcutsNow !== null) {
+            installShortcutReservation(scope, shortcutsNow)
+          } else if (typeof scope.inject === 'function') {
+            scope.inject(['shortcuts'], (shortcutScope) => {
+              installShortcutReservation(shortcutScope, shortcutScope.get('shortcuts'))
+            })
           }
           scope.slots.inject('conversation.input.activity', () => scope.slots.register({
             name: 'conversation.input.activity',

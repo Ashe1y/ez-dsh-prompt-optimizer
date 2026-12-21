@@ -1,6 +1,6 @@
 # 提示词优化
 
-在 DeepSeek Harness 输入框的**模型选择框与发送按钮之间**增加一个优化提示词图标按钮。默认只显示星芒图标，鼠标移入（或键盘聚焦）时显示“优化提示词”。
+在 DeepSeek Harness 输入框的**模型选择框与发送按钮之间**增加一个优化提示词图标按钮。默认只显示星芒图标，鼠标移入（或键盘聚焦）时显示“优化提示词”。也可以直接按快捷键（默认 `Ctrl+P`，可在设置中自定义）触发优化。
 
 ## 安装
 
@@ -11,7 +11,7 @@
 1. 在输入框里写下提示词。
 2. 点击模型选择框右侧、发送按钮左侧的星芒图标；悬停时会显示“优化提示词”。
 3. 插件调用用于优化的模型重写提示词，成功后直接覆盖输入框草稿；你可以继续编辑后再发送。默认使用当前会话已选的模型，也可以在设置中指定其他模型。如果输入框附带了图片，优化模型会实际查看图片，并把相关的图片信息纳入重写后的提示词；图片仍会保留在输入框中。开启“解析输入框文件”后，文本类文件、PDF、Word、Excel 和 PowerPoint 附件也会在本地提取文字和表格，一并用于重写提示词。
-4. 在输入框中划选一段文本后，直接点击同一图标，或在输入框的右键菜单中选择“划词优化”，都只会优化当前选中的文本：仅把选中文本作为草稿发送给优化模型，成功后只替换这段选区，未选中的内容保持不变。没有文本划选时，点击图标仍按原有方式优化整个草稿，此时右键菜单中的“划词优化”为禁用状态、不可点击。输入框原有的右键菜单功能（撤销、重做、剪切、复制、粘贴、全选）完整保留，“划词优化”只是追加的菜单项；右键点击输入框以外的区域时仍使用原有菜单。其余设置（优化模型、注入上下文、解析输入框文件、长思考等）同样适用于划词优化。
+4. 在输入框中划选一段文本后，直接点击同一图标，或在输入框的右键菜单中选择“划词优化”，都只会优化当前选中的文本：仅把选中文本作为草稿发送给优化模型，成功后只替换这段选区，未选中的内容保持不变。没有文本划选时，点击图标仍按原有方式优化整个草稿，此时右键菜单中的“划词优化”为禁用状态、不可点击。输入框原有的右键菜单功能（撤销、重做、剪切、复制、粘贴、全选）完整保留，“划词优化”只是追加的菜单项；右键点击输入框以外的区域时仍使用原有菜单。其余设置（优化模型、注入上下文、解析输入框文件、长思考等）同样适用于划词优化。也可以按快捷键（默认 `Ctrl+P`）触发：没有选区时优化整段草稿，在输入框中划选文本后只优化并替换选区。
 
 按钮处理后覆盖输入框中的文本。优化期间按钮仍保持星芒图标原位与白色：大星掏空为只有轮廓的透明星芒，再按顺时针方向依次点亮整体图形的四分之一：从星芒尖端一直填满到中心，每 0.5 秒循环一轮、约每 125ms 轮到下一角；每个角从 0 柔和淡入至 100%，再按 100% → 75% → 50% → 0% 逐档渐隐形成拖尾，亮度档之间也加入短暂过渡，最后自然退出。小星保留原有的实心颜色填充，每轮约用 1 秒平滑加速自转一圈（比之前 1.2 秒一圈稍快），再减速停稳约 0.5 秒后重新加速开始下一轮。大星不缩放，不再展开成文字进度条；同时上方会弹出“正在优化中”的提示框。鼠标悬停在图标上时，提示框文案切换为“停止优化”，此时再次点击图标即可停止优化。优化请求与发起它的对话绑定：等待期间切换到其他对话不会中止请求；切回原对话时，进行中的优化仍会显示进度并可取消，已经返回的结果会在原对话中校验并覆盖草稿。等待期间如果原对话的输入内容、输入框附件、提交状态、附件解析设置、注入上下文设置或优化模型设置发生变化，或者使用“默认”时当前会话模型发生变化，结果不会覆盖草稿。
 
@@ -24,6 +24,7 @@
 - **解析输入框文件**：开关，默认关闭；沿用本机浏览器存储立即生效。开启后会读取输入框中的文本类文件（TXT、Markdown、代码、JSON、CSV 等）、PDF、Word（.docx）、Excel（.xlsx）和 PowerPoint（.pptx），在本地提取文字和表格，用于同一次优化请求。支持的字样、格式限制和失败处理见下方“输入框附件理解”。关闭时，如果输入框含有这些非图片文件，会提示先开启本开关或移除文件，不会静默忽略附件。图片始终自动读取，不受本开关影响。
 - **长思考**：开关。开启后，优化提示词会优先使用优化模型可用的最高推理强度，并给优化指令附加更充分的推理指引；关闭时使用模型默认的推理强度（“默认”模型沿用会话当前所选的推理强度）。设置立即生效。
 - **优化提示词提示功能**：可开关“显示优化提示词按钮”、可开关“悬停时显示文字”，并可自定义悬停提示文字（留空使用默认的“优化提示词”）；关闭“悬停时显示文字”只影响空闲时的悬停提示，不会禁用“提示文字”输入框或“恢复默认”，优化进行中的状态提示仍会显示。提示文字输入框位于说明文字下方，宽度与上方文案的左右边界对齐，长文本自动换行并随换行增高；“恢复默认”位于输入框下方最右侧。提示文字没有硬性字数上限，但文字过长时可能影响悬停显示效果，设置页会给出提示。
+- **快捷键**：默认 `Ctrl+P`，按快捷键即可优化当前输入框的草稿；在输入框中划选文本后按快捷键，只优化并替换选中的文本。点击当前显示的快捷键按钮即可重新录制：按下新的组合键立即保存并生效，录制中按 `Esc` 取消；也可“清除”快捷键或“恢复默认”。快捷键至少需要一个 Ctrl、Alt 或 Meta 修饰键，并会拒绝 Ctrl+C、Ctrl+V、Ctrl+X、Ctrl+Z、Ctrl+Y、Ctrl+A 等常用编辑组合。快捷键保存在本机浏览器存储中，即使关闭“显示优化提示词按钮”也仍然可用。若与 DSH 内置快捷键冲突（例如桌面端默认的“文件”快捷键同为 `Ctrl+P`），提示词优化会优先响应，设置页会显示冲突提示；可在 DSH 的“键盘快捷键”中为“文件”另设组合键，或在这里修改/清除本插件快捷键。该快捷键也会以只读条目显示在 DSH 的快捷键参考中。对话框或菜单打开时快捷键不会触发；录制期间 DSH 会暂时暂停原生快捷键分发。快捷键只在 DeepSeek Harness 窗口内生效，不是系统级全局热键。
 
 设置立即生效，并保存在当前设备的浏览器本地存储中。
 
@@ -57,6 +58,7 @@
 - 该辅助请求不追加到会话历史，也不会发送消息或触发工具。模型服务商仍会按其自身政策处理该请求。
 - 划词优化只在输入框存在非空文本选区时生效：请求文本仅为选区内的文本，结果也只在原草稿未发生变化时替换该选区；选区以外的草稿不会发送给优化模型，也不会被改写。右键菜单中的“划词优化”在没有选区时禁用。等待期间草稿、附件、模型或相关设置发生变化时，与整段优化一样不会覆盖草稿。
 - 输入框右键菜单保留原有的撤销、重做、剪切、复制、粘贴和全选功能；这些原有菜单项的顺序与启用/禁用行为保持不变，“划词优化”作为新增分组追加在原有菜单项之后。
+- 快捷键与点击星芒按钮共用同一套优化任务：等待期间再次按快捷键不会重复发起请求，也不会取消正在进行的优化；取消仍通过点击星芒按钮完成。等待期间草稿、附件、模型或设置变化时，快捷键发起的优化同样不会覆盖草稿。快捷键偏好与其它插件设置保存在同一份本机浏览器存储中；旧版本保存的设置没有快捷键字段时自动使用默认 `Ctrl+P`。
 - 空草稿、锁定或提交中的草稿、含引用或命令的草稿、超过 30,000 个字符的草稿不能优化。
 - 模型调用失败、超时、输出为空或被截断时不会覆盖原草稿。
 - 兼容范围：DeepSeek Harness `0.3.0-rc.2` 起。
@@ -73,3 +75,5 @@ English: Adds an icon-only optimize-prompt button between the model selector and
 English selection optimization: Selecting text inside the composer and then clicking the sparkle logo, or choosing “Optimize selection” from the composer’s right-click menu, optimizes only the current selection. Only the selected text is sent to the optimization model as the draft, and on success only that selection is replaced; unselected draft text is neither sent nor rewritten. With no text selection, the logo keeps its original whole-draft behavior and the context-menu item is disabled and cannot be activated. The other settings (optimization model, context injection, file parsing, long thinking) apply to selection optimization too. As with whole-draft optimization, a changed draft, attachment, model, or setting while waiting leaves the draft untouched.
 
 The composer’s right-click menu keeps every original editing capability (undo, redo, cut, copy, paste, select all) in its original order and with its original enabled/disabled behavior; “Optimize selection” (划词优化) is appended as a new group after those items. Right-click menus outside the composer are untouched.
+
+Keyboard shortcut: press `Ctrl+P` (the default) to optimize the current composer draft. When composer text is selected, the same shortcut optimizes and replaces only the selection. The shortcut can be customized under **Settings → Prompt optimizer → Keyboard shortcut**: click the shortcut button, then press the new combination (at least one of Ctrl, Alt, or Meta; Esc cancels). The change takes effect immediately, the previous combination stops working, and Clear / Reset to default are available. The shortcut stays active when the optimize-prompt button is hidden and is stored with the plugin’s other local preferences on this device. It works only while the DeepSeek Harness window is focused (not a system-wide hotkey) and is ignored while a dialog or menu is open. If the chosen combination collides with a DSH built-in shortcut — for example the default Files shortcut on Ctrl+P in Desktop — prompt optimization takes priority and Settings shows the displaced command; reassign that command in DSH’s keyboard shortcut settings or pick another combination here. The shortcut also appears as a read-only row in DSH’s shortcut reference. Recording briefly pauses DSH’s native shortcut dispatch. As with the button, pressing the shortcut during an in-flight optimization does not start another request or cancel it.
