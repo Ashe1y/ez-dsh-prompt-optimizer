@@ -1,7 +1,7 @@
 {
   "name": "ez-dsh-prompt-optimizer",
   "version": "1.0.2",
-  "description": "Optimize the current composer prompt with the selected model, including attached images and locally extracted file content when requested.",
+  "description": "在 DeepSeek Harness 输入框旁添加优化提示词按钮与快捷键（默认 Ctrl+P），支持划词优化、图片与文件附件理解、会话上下文参考和自定义优化模型。",
   "keywords": [
     "dsh",
     "dsh-plugin",
@@ -41,6 +41,7 @@
     "locale/*.json",
     "icon.svg",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE",
     "vendor/*"
   ],

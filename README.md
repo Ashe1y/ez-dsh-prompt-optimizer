@@ -64,6 +64,10 @@
 - 兼容范围：DeepSeek Harness `0.3.0-rc.2` 起。
 - 该按钮占用输入框的唯一活动槽位；如果启用了同样使用该槽位的插件（例如语音输入），两者不能同时显示。
 
+## 更新日志
+
+各版本变更见 [CHANGELOG.md](CHANGELOG.md)，更新记录全部使用中文。
+
 ## Prompt optimizer
 
 Install from **Plugins → Add plugin** by entering `ez-dsh-prompt-optimizer` and choosing **Install**; then enable the plugin. Requires DeepSeek Harness 0.3.0-rc.2 or newer.
