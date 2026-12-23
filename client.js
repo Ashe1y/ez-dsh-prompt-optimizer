@@ -288,45 +288,98 @@ window.__ModuleLoader__.load({
       ['left', '6.96,6.09 -5.04,-5.91 -5.04,18.09'],
     ]
 
+    /*
+     * The artwork stays static SVG. While loading, each animated part gets its
+     * own HTML box around a static SVG layer so opacity and rotation can be
+     * composited on that box instead of animating SVG children. Animating the
+     * small star's transform on the <path> itself previously forced a layout
+     * on every frame.
+     */
     function SparkleIcon({ size = 16, loading = false }) {
-      const mainShapeProps = loading
-        ? { fill: 'none', stroke: 'currentColor', strokeWidth: 1.1, strokeLinejoin: 'round' }
-        : { fill: 'currentColor' }
-      return h('svg', {
+      const svgProps = {
         className: 'dsh-prompt-optimizer-icon',
         width: size,
         height: size,
         viewBox: '0 0 16 16',
         fill: 'none',
-        style: { display: 'block', flex: 'none' },
         'aria-hidden': true,
         focusable: false,
+      }
+      if (!loading) {
+        return h('svg', { ...svgProps, style: { display: 'block', flex: 'none' } },
+          h('path', {
+            className: 'dsh-prompt-optimizer-star-main',
+            d: MAIN_STAR_PATH,
+            fill: 'currentColor',
+          }),
+          h('path', {
+            className: 'dsh-prompt-optimizer-star-small',
+            d: SMALL_STAR_PATH,
+            fill: 'currentColor',
+            opacity: '0.72',
+          }))
+      }
+      const layerProps = {
+        className: 'dsh-prompt-optimizer-layer',
+        width: size,
+        height: size,
+        viewBox: '0 0 16 16',
+        fill: 'none',
+        'aria-hidden': true,
+        focusable: false,
+      }
+      return h('span', {
+        className: 'dsh-prompt-optimizer-icon dsh-prompt-optimizer-icon--loading',
+        style: { '--dsh-po-icon-size': `${size}px` },
+        'aria-hidden': true,
       },
-      loading ? h('defs', null,
-        h('clipPath', { id: STAR_QUARTER_CLIP_ID },
-          h('path', { d: MAIN_STAR_PATH }))) : null,
-      h('path', {
-        className: 'dsh-prompt-optimizer-star-main',
-        d: MAIN_STAR_PATH,
-        ...mainShapeProps,
-      }),
-      h('path', {
-        className: 'dsh-prompt-optimizer-star-small',
-        d: SMALL_STAR_PATH,
-        fill: 'currentColor',
-        opacity: '0.72',
-      }),
-      loading ? h('g', {
-        className: 'dsh-prompt-optimizer-quarter-layer',
-        clipPath: `url(#${STAR_QUARTER_CLIP_ID})`,
-      },
-        STAR_QUARTERS.map(([corner, points]) => h('polygon', {
-          key: corner,
-          className: 'dsh-prompt-optimizer-quarter',
-          'data-corner': corner,
-          points,
-          fill: 'currentColor',
-        }))) : null)
+        h('svg', { ...layerProps, className: 'dsh-prompt-optimizer-layer dsh-prompt-optimizer-state-leave' },
+          h('path', {
+            className: 'dsh-prompt-optimizer-star-main',
+            d: MAIN_STAR_PATH,
+            fill: 'currentColor',
+          }),
+          h('path', {
+            className: 'dsh-prompt-optimizer-star-small',
+            d: SMALL_STAR_PATH,
+            fill: 'currentColor',
+            opacity: '0.72',
+          })),
+        h('span', { className: 'dsh-prompt-optimizer-state-enter' },
+          h('svg', layerProps,
+            h('path', {
+              className: 'dsh-prompt-optimizer-star-main',
+              d: MAIN_STAR_PATH,
+              fill: 'none',
+              stroke: 'currentColor',
+              strokeWidth: 1.1,
+              strokeLinejoin: 'round',
+            })),
+          h('span', { className: 'dsh-prompt-optimizer-spin-layer' },
+            h('svg', layerProps,
+              h('path', {
+                className: 'dsh-prompt-optimizer-star-small',
+                d: SMALL_STAR_PATH,
+                fill: 'currentColor',
+                opacity: '0.72',
+              }))),
+          STAR_QUARTERS.map(([corner, points]) => {
+            const clipId = `${STAR_QUARTER_CLIP_ID}-${corner}`
+            return h('span', {
+              key: corner,
+              className: 'dsh-prompt-optimizer-quarter',
+              'data-corner': corner,
+            },
+              h('svg', layerProps,
+                h('defs', null,
+                  h('clipPath', { id: clipId },
+                    h('path', { d: MAIN_STAR_PATH }))),
+                h('polygon', {
+                  points,
+                  fill: 'currentColor',
+                  clipPath: `url(#${clipId})`,
+                })))
+          })))
     }
 
     function ChevronIcon() {
@@ -881,20 +934,52 @@ window.__ModuleLoader__.load({
         border-color: var(--dsw-alias-border-l2);
       }
       .dsh-prompt-optimizer-icon { display: block; flex: none; }
-      .dsh-prompt-optimizer-star-small { transform-box: fill-box; transform-origin: center; }
-      .dsh-prompt-optimizer-button[data-loading='true'] .dsh-prompt-optimizer-star-small {
+      .dsh-prompt-optimizer-icon--loading {
+        position: relative;
+        width: var(--dsh-po-icon-size, 16px); height: var(--dsh-po-icon-size, 16px);
+        --dsh-po-quarter-duration: 500ms;
+      }
+      .dsh-prompt-optimizer-layer {
+        position: absolute; inset: 0; display: block; width: 100%; height: 100%;
+        pointer-events: none;
+      }
+      /*
+       * The solid idle star cross-fades into the layered loading artwork during
+       * the first 120ms. The resting styles are the final states (idle hidden,
+       * loading visible), so disabling these animations for reduced motion
+       * leaves the loading icon fully visible instead of stuck on the idle one.
+       */
+      .dsh-prompt-optimizer-state-leave {
+        opacity: 0;
+        animation: dsh-prompt-optimizer-state-out 120ms linear both;
+      }
+      .dsh-prompt-optimizer-state-enter {
+        position: absolute; inset: 0; display: block; pointer-events: none;
+        opacity: 1;
+        animation: dsh-prompt-optimizer-state-in 120ms linear both;
+      }
+      @keyframes dsh-prompt-optimizer-state-in { from { opacity: 0; } to { opacity: 1; } }
+      @keyframes dsh-prompt-optimizer-state-out { from { opacity: 1; } to { opacity: 0; } }
+      /*
+       * The old fill-box origin resolved to the centre of the small star's
+       * 4.93-unit square at (12.095, 11.465) in the 16-unit viewBox. Keep that
+       * origin as percentages so the animated HTML box turns on the same axis.
+       */
+      .dsh-prompt-optimizer-spin-layer {
+        position: absolute; inset: 0; display: block; pointer-events: none;
+        transform-origin: 75.59375% 71.65625%;
+      }
+      .dsh-prompt-optimizer-button[data-loading='true'] .dsh-prompt-optimizer-spin-layer {
         animation: dsh-prompt-optimizer-star-spin 1500ms linear infinite;
+        will-change: transform;
       }
       @keyframes dsh-prompt-optimizer-star-spin {
         0% { transform: rotate(0deg); animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1); }
         66.667%, 100% { transform: rotate(360deg); }
       }
-      .dsh-prompt-optimizer-quarter-layer {
-        --dsh-po-quarter-duration: 500ms;
-        pointer-events: none;
-      }
       .dsh-prompt-optimizer-quarter {
-        opacity: 0;
+        position: absolute; inset: 0; display: block; pointer-events: none;
+        opacity: 0; will-change: opacity;
         animation: dsh-prompt-optimizer-quarter-light var(--dsh-po-quarter-duration) linear infinite;
       }
       .dsh-prompt-optimizer-quarter[data-corner='right'] {
@@ -907,19 +992,16 @@ window.__ModuleLoader__.load({
         animation-delay: calc(var(--dsh-po-quarter-duration) * 0.75);
       }
       /*
-       * Each light eases in from transparent and eases back out after its
-       * 100% -> 75% -> 50% trail. The short ramps soften the hand-off from
-       * one corner to the next without changing the 500ms clockwise loop.
+       * Each corner is one continuous pulse with no held opacity levels. Both
+       * halves are linear: opacity rises evenly from 0 to 1 over the first
+       * quarter of the 500ms slot, then falls evenly back to 0 over the rest.
+       * The .dsh-prompt-optimizer-quarter rule below supplies the animation's
+       * linear timing function to both segments. Corners are 125ms apart, so a
+       * corner is always moving during the clockwise loop.
        */
       @keyframes dsh-prompt-optimizer-quarter-light {
         0% { opacity: 0; }
-        5% { opacity: 1; }
-        20% { opacity: 1; }
-        25% { opacity: 0.75; }
-        45% { opacity: 0.75; }
-        50% { opacity: 0.5; }
-        70% { opacity: 0.5; }
-        80% { opacity: 0; }
+        25% { opacity: 1; }
         100% { opacity: 0; }
       }
       .dsh-prompt-optimizer-feedback {
@@ -960,8 +1042,10 @@ window.__ModuleLoader__.load({
       .dsh-prompt-optimizer-hint[data-loading='true'] { transition: none; }
       @media (prefers-reduced-motion: reduce) {
         .dsh-prompt-optimizer-hint { transition: none; }
-        .dsh-prompt-optimizer-quarter-layer { --dsh-po-quarter-duration: 1000ms; }
-        .dsh-prompt-optimizer-button[data-loading='true'] .dsh-prompt-optimizer-star-small { animation-duration: 2400ms; }
+        .dsh-prompt-optimizer-state-leave,
+        .dsh-prompt-optimizer-state-enter { animation: none; }
+        .dsh-prompt-optimizer-icon--loading { --dsh-po-quarter-duration: 1000ms; }
+        .dsh-prompt-optimizer-button[data-loading='true'] .dsh-prompt-optimizer-spin-layer { animation-duration: 2400ms; }
         .dsh-prompt-optimizer-feedback,
         .dsh-prompt-optimizer-feedback[data-closing='true'] { animation: none; }
       }

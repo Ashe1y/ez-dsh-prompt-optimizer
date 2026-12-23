@@ -474,7 +474,7 @@ test('optimizer feedback fades in on mount and fades out before unmounting', asy
   assert.equal(findElement(harness.getTree(), byClass('dsh-prompt-optimizer-feedback')), undefined)
 })
 
-test('the optimize logo hollows the large star into fading clockwise quarters while the filled small star spins in eased one-second bursts', async () => {
+test('the optimize logo hollows the large star into a continuous clockwise glow while the filled small star spins in eased one-second bursts', async () => {
   const harness = await createClientHarness()
   let capturedSignal
   let resolveOptimization
@@ -508,52 +508,87 @@ test('the optimize logo hollows the large star into fading clockwise quarters wh
   assert.equal(typeof logo.type, 'function')
   assert.equal(logo.type.name, 'SparkleIcon', 'loading must keep the optimize-prompt logo')
   assert.equal(logo.props.loading, true)
-  const logoSvg = logo.type(logo.props)
-  const starPaths = logoSvg.props.children.filter(child => child?.type === 'path')
-  assert.equal(starPaths.length, 2)
-  const mainStar = starPaths[0]
-  const smallStar = starPaths[1]
-  assert.equal(mainStar.props.className, 'dsh-prompt-optimizer-star-main')
+  const loadingLogo = logo.type(logo.props)
+  assert.equal(loadingLogo.type, 'span')
+  assert.equal(loadingLogo.props.className, 'dsh-prompt-optimizer-icon dsh-prompt-optimizer-icon--loading')
+  assert.equal(loadingLogo.props.style['--dsh-po-icon-size'], '16px')
+  assert.equal(loadingLogo.props['aria-hidden'], true)
+
+  const [idleLayer, stateEnter] = loadingLogo.props.children
+  assert.equal(idleLayer.type, 'svg')
+  assert.equal(idleLayer.props.className, 'dsh-prompt-optimizer-layer dsh-prompt-optimizer-state-leave')
+  const idleLayerPaths = idleLayer.props.children
+  assert.equal(idleLayerPaths.length, 2)
+  assert.equal(idleLayerPaths[0].props.className, 'dsh-prompt-optimizer-star-main')
+  assert.equal(idleLayerPaths[0].props.fill, 'currentColor')
+  assert.equal(idleLayerPaths[1].props.className, 'dsh-prompt-optimizer-star-small')
+  assert.equal(idleLayerPaths[1].props.fill, 'currentColor')
+  assert.equal(idleLayerPaths[1].props.opacity, '0.72')
+  assert.equal(stateEnter.type, 'span')
+  assert.equal(stateEnter.props.className, 'dsh-prompt-optimizer-state-enter')
+
+  const [baseLayer, spinLayer, quarterLayers] = stateEnter.props.children
+  assert.equal(baseLayer.type, 'svg')
+  assert.equal(baseLayer.props.className, 'dsh-prompt-optimizer-layer')
+  assert.equal(baseLayer.props.width, 16)
+  assert.equal(baseLayer.props.height, 16)
+  assert.equal(baseLayer.props.viewBox, '0 0 16 16')
+  const mainStar = findElement(baseLayer, byClass('dsh-prompt-optimizer-star-main'))
   assert.equal(mainStar.props.fill, 'none', 'the large star is hollowed out during optimization')
   assert.equal(mainStar.props.stroke, 'currentColor')
   assert.equal(mainStar.props.strokeWidth, 1.1)
-  assert.equal(smallStar.props.className, 'dsh-prompt-optimizer-star-small')
+  assert.equal(baseLayer.props.children, mainStar, 'the outline artwork is static SVG with no animated children')
+
+  assert.equal(spinLayer.type, 'span')
+  assert.equal(spinLayer.props.className, 'dsh-prompt-optimizer-spin-layer')
+  assert.equal(spinLayer.props.children.type, 'svg')
+  assert.equal(spinLayer.props.children.props.className, 'dsh-prompt-optimizer-layer')
+  const smallStar = findElement(spinLayer, byClass('dsh-prompt-optimizer-star-small'))
   assert.equal(smallStar.props.fill, 'currentColor', 'the small star keeps its original solid fill')
   assert.equal(smallStar.props.stroke, undefined)
   assert.equal(smallStar.props.strokeWidth, undefined)
   assert.equal(smallStar.props.opacity, '0.72')
+
   const idleSvg = logo.type({ ...logo.props, loading: false })
+  assert.equal(idleSvg.type, 'svg')
+  assert.equal(idleSvg.props.className, 'dsh-prompt-optimizer-icon')
   const idleStarPaths = idleSvg.props.children.filter(child => child?.type === 'path')
+  assert.equal(idleStarPaths.length, 2)
   assert.equal(idleStarPaths[0].props.fill, 'currentColor')
   assert.equal(idleStarPaths[0].props.stroke, undefined)
   assert.equal(idleStarPaths[0].props.d, mainStar.props.d)
+  assert.equal(idleStarPaths[0].props.d, idleLayerPaths[0].props.d)
   assert.equal(idleStarPaths[0].props.className, 'dsh-prompt-optimizer-star-main')
   assert.equal(idleStarPaths[1].props.fill, 'currentColor')
   assert.equal(idleStarPaths[1].props.opacity, '0.72')
   assert.equal(idleStarPaths[1].props.d, smallStar.props.d)
 
-  const quarterLayer = findElement(logoSvg, byClass('dsh-prompt-optimizer-quarter-layer'))
-  assert.ok(quarterLayer, 'the quarter highlights are clipped to the star silhouette')
-  assert.equal(quarterLayer.props.clipPath, 'url(#dsh-prompt-optimizer-quarter-clip)')
-  const clip = findElement(logoSvg, node => node.type === 'clipPath' && node.props.id === 'dsh-prompt-optimizer-quarter-clip')
-  assert.ok(clip)
-  assert.equal(findElement(clip, node => node.type === 'path').props.d, starPaths[0].props.d)
-  const quarters = quarterLayer.props.children
-  assert.equal(quarters.length, 4)
-  assert.deepEqual(Array.from(quarters, quarter => quarter.props['data-corner']), ['top', 'right', 'bottom', 'left'])
-  assert.deepEqual(Array.from(quarters, quarter => quarter.props.points), [
+  assert.ok(Array.isArray(quarterLayers), 'four independent quarter layers are rendered only while loading')
+  assert.equal(quarterLayers.length, 4)
+  assert.deepEqual(Array.from(quarterLayers, quarter => quarter.props['data-corner']), ['top', 'right', 'bottom', 'left'])
+  assert.deepEqual(Array.from(quarterLayers, quarter => findElement(quarter, node => node.type === 'polygon').props.points), [
     '6.96,6.09 18.96,-5.91 -5.04,-5.91',
     '6.96,6.09 18.96,18.09 18.96,-5.91',
     '6.96,6.09 -5.04,18.09 18.96,18.09',
     '6.96,6.09 -5.04,-5.91 -5.04,18.09',
   ])
-  for (const quarter of quarters) {
-    assert.equal(quarter.type, 'polygon')
-    assert.equal(quarter.props.fill, 'currentColor')
+  for (const quarter of quarterLayers) {
+    assert.equal(quarter.type, 'span', 'each animated quarter is a compositor-friendly HTML box')
+    assert.equal(quarter.props.className, 'dsh-prompt-optimizer-quarter')
+    assert.equal(quarter.props.children.type, 'svg')
+    assert.equal(quarter.props.children.props.className, 'dsh-prompt-optimizer-layer')
+    const clipId = `dsh-prompt-optimizer-quarter-clip-${quarter.props['data-corner']}`
+    const clip = findElement(quarter, node => node.type === 'clipPath')
+    assert.equal(clip.props.id, clipId, 'every quarter has its own silhouette clip')
+    assert.equal(findElement(clip, node => node.type === 'path').props.d, mainStar.props.d)
+    const polygon = findElement(quarter, node => node.type === 'polygon')
+    assert.equal(polygon.props.fill, 'currentColor')
+    assert.equal(polygon.props.clipPath, `url(#${clipId})`)
   }
-  assert.equal(findElement(logoSvg, byClass('dsh-prompt-optimizer-glint-layer')), undefined)
+  assert.equal(findElement(loadingLogo, byClass('dsh-prompt-optimizer-glint-layer')), undefined)
+  assert.equal(findElement(loadingLogo, node => node.type === 'g'), undefined, 'no animated SVG children remain')
   assert.equal(
-    findElement(idleSvg, byClass('dsh-prompt-optimizer-quarter-layer')),
+    findElement(idleSvg, byClass('dsh-prompt-optimizer-quarter')),
     undefined,
     'the quarter overlay only renders while optimization is running',
   )
@@ -573,18 +608,30 @@ test('the optimize logo hollows the large star into fading clockwise quarters wh
     'the whole logo stays steady so the four corners do not flash together',
   )
   assert.doesNotMatch(style, /glint/i, 'the tip-based glint overlay has been removed')
-  assert.match(style, /\.dsh-prompt-optimizer-star-small \{ transform-box: fill-box; transform-origin: center; \}/)
-  assert.match(style, /\.dsh-prompt-optimizer-button\[data-loading='true'\] \.dsh-prompt-optimizer-star-small \{\s*animation: dsh-prompt-optimizer-star-spin 1500ms linear infinite;\s*\}/)
+  assert.match(style, /\.dsh-prompt-optimizer-icon--loading \{\s*position: relative;\s*width: var\(--dsh-po-icon-size, 16px\); height: var\(--dsh-po-icon-size, 16px\);\s*--dsh-po-quarter-duration: 500ms;\s*\}/)
+  assert.match(style, /\.dsh-prompt-optimizer-layer \{\s*position: absolute; inset: 0; display: block; width: 100%; height: 100%;\s*pointer-events: none;\s*\}/)
+  assert.match(style, /\.dsh-prompt-optimizer-state-leave \{\s*opacity: 0;\s*animation: dsh-prompt-optimizer-state-out 120ms linear both;\s*\}/)
+  assert.match(style, /\.dsh-prompt-optimizer-state-enter \{\s*position: absolute; inset: 0; display: block; pointer-events: none;\s*opacity: 1;\s*animation: dsh-prompt-optimizer-state-in 120ms linear both;\s*\}/)
+  assert.match(style, /@keyframes dsh-prompt-optimizer-state-in \{ from \{ opacity: 0; \} to \{ opacity: 1; \} \}/)
+  assert.match(style, /@keyframes dsh-prompt-optimizer-state-out \{ from \{ opacity: 1; \} to \{ opacity: 0; \} \}/)
+  assert.match(style, /\.dsh-prompt-optimizer-spin-layer \{\s*position: absolute; inset: 0; display: block; pointer-events: none;\s*transform-origin: 75\.59375% 71\.65625%;\s*\}/)
+  assert.match(style, /\.dsh-prompt-optimizer-button\[data-loading='true'\] \.dsh-prompt-optimizer-spin-layer \{\s*animation: dsh-prompt-optimizer-star-spin 1500ms linear infinite;\s*will-change: transform;\s*\}/)
   assert.match(style, /@keyframes dsh-prompt-optimizer-star-spin \{\s*0% \{ transform: rotate\(0deg\); animation-timing-function: cubic-bezier\(0\.45, 0, 0\.55, 1\); \}\s*66\.667%, 100% \{ transform: rotate\(360deg\); \}\s*\}/)
   assert.doesNotMatch(style, /\.dsh-prompt-optimizer-star-main[^{}]*\{[^}]*animation:/, 'only the small star spins on its own')
-  assert.match(style, /\.dsh-prompt-optimizer-quarter-layer \{\s*--dsh-po-quarter-duration: 500ms;\s*pointer-events: none;\s*\}/)
-  assert.match(style, /\.dsh-prompt-optimizer-quarter \{\s*opacity: 0;\s*animation: dsh-prompt-optimizer-quarter-light var\(--dsh-po-quarter-duration\) linear infinite;\s*\}/)
+  assert.doesNotMatch(style, /\.dsh-prompt-optimizer-star-small[^{}]*\{[^}]*animation:/, 'the SVG path itself must not be animated on the main thread')
+  assert.doesNotMatch(style, /transform-box:\s*fill-box/, 'the spin is no longer an SVG fill-box transform')
+  assert.doesNotMatch(style, /\.dsh-prompt-optimizer-quarter-layer/, 'each quarter owns its HTML opacity layer')
+  assert.match(style, /\.dsh-prompt-optimizer-quarter \{\s*position: absolute; inset: 0; display: block; pointer-events: none;\s*opacity: 0; will-change: opacity;\s*animation: dsh-prompt-optimizer-quarter-light var\(--dsh-po-quarter-duration\) linear infinite;\s*\}/)
   assert.match(style, /\.dsh-prompt-optimizer-quarter\[data-corner='right'\] \{\s*animation-delay: calc\(var\(--dsh-po-quarter-duration\) \* 0\.25\);\s*\}/)
   assert.match(style, /\.dsh-prompt-optimizer-quarter\[data-corner='bottom'\] \{\s*animation-delay: calc\(var\(--dsh-po-quarter-duration\) \* 0\.5\);\s*\}/)
   assert.match(style, /\.dsh-prompt-optimizer-quarter\[data-corner='left'\] \{\s*animation-delay: calc\(var\(--dsh-po-quarter-duration\) \* 0\.75\);\s*\}/)
-  assert.match(style, /@keyframes dsh-prompt-optimizer-quarter-light \{\s*0% \{ opacity: 0; \}\s*5% \{ opacity: 1; \}\s*20% \{ opacity: 1; \}\s*25% \{ opacity: 0\.75; \}\s*45% \{ opacity: 0\.75; \}\s*50% \{ opacity: 0\.5; \}\s*70% \{ opacity: 0\.5; \}\s*80% \{ opacity: 0; \}\s*100% \{ opacity: 0; \}\s*\}/)
-  assert.match(style, /\.dsh-prompt-optimizer-quarter-layer \{ --dsh-po-quarter-duration: 1000ms; \}/)
-  assert.match(style, /\.dsh-prompt-optimizer-button\[data-loading='true'\] \.dsh-prompt-optimizer-star-small \{ animation-duration: 2400ms; \}/)
+  assert.match(style, /@keyframes dsh-prompt-optimizer-quarter-light \{\s*0% \{ opacity: 0; \}\s*25% \{ opacity: 1; \}\s*100% \{ opacity: 0; \}\s*\}/)
+  const quarterKeyframes = style.slice(style.indexOf('@keyframes dsh-prompt-optimizer-quarter-light'), style.indexOf('.dsh-prompt-optimizer-feedback'))
+  assert.doesNotMatch(quarterKeyframes, /animation-timing-function|cubic-bezier/, 'both pulse segments inherit the animation\'s linear timing function')
+  assert.doesNotMatch(quarterKeyframes, /opacity:\s*(?:0\.\d+|\d+%)/, 'the fading trail must not hold intermediate opacity plateaus')
+  assert.match(style, /\.dsh-prompt-optimizer-icon--loading \{ --dsh-po-quarter-duration: 1000ms; \}/)
+  assert.match(style, /\.dsh-prompt-optimizer-state-leave,\s*\.dsh-prompt-optimizer-state-enter \{ animation: none; \}/)
+  assert.match(style, /\.dsh-prompt-optimizer-button\[data-loading='true'\] \.dsh-prompt-optimizer-spin-layer \{ animation-duration: 2400ms; \}/)
   assert.match(style, /\.dsh-prompt-optimizer-hint\[data-loading='true'\]\s*\{[^}]*opacity:\s*1;\s*visibility:\s*visible;/)
   assert.doesNotMatch(style, /dsh-prompt-optimizer-cancel-hint|dsh-prompt-optimizer-label/)
   assert.doesNotMatch(style, /\.dsh-prompt-optimizer-root\[data-loading='true'\]/)
