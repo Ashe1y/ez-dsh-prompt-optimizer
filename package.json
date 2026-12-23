@@ -1,7 +1,7 @@
 {
   "name": "ez-dsh-prompt-optimizer",
   "version": "1.0.3",
-  "description": "在 DeepSeek Harness 输入框旁添加优化提示词按钮与快捷键（默认 Ctrl+P），支持划词优化、图片与文件附件理解、会话上下文参考和自定义优化模型。",
+  "description": "这是一个用于优化 DSH 提示词草稿的插件：在输入框旁点一下星芒按钮，就能用当前会话模型或指定的优化模型重写草稿，让提示词更清晰、更具体。",
   "keywords": [
     "dsh",
     "dsh-plugin",
