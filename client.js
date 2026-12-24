@@ -14,6 +14,7 @@ window.__ModuleLoader__.load({
     const FEEDBACK_FADE_IN_MS = 240
     const FEEDBACK_FADE_OUT_MS = 480
     const FEEDBACK_EXIT_FALLBACK_MS = FEEDBACK_FADE_OUT_MS + 120
+    const SUCCESS_STATUS_DURATION_MS = 2400
     const IMAGE_MEDIA_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
     const DRAFT_ATTACHMENT_ERROR_CODES = new Set([
       'image-invalid', 'image-unavailable', 'image-unsupported',
@@ -125,6 +126,11 @@ window.__ModuleLoader__.load({
       'settings.hint.lengthWarning': '文字过长可能影响显示效果，建议保持简洁。',
       'settings.hint.reset': '恢复默认',
       'settings.hint.requiresButton': '请先开启“显示优化提示词按钮”。',
+      'settings.status.group': '优化状态动效',
+      'settings.status.label': '显示优化状态动效',
+      'settings.status.description': '开启后，优化进行中时在左侧会话列表中当前会话标题旁显示与优化按钮一致的四角星加载动效，优化成功后短暂显示绿色对勾；关闭后不显示该状态标记。输入框旁优化按钮原有的图标和加载动效不受影响。',
+      'sessionStatus.running': '正在优化提示词',
+      'sessionStatus.success': '提示词优化完成',
       'settings.shortcut.group': '快捷键',
       'settings.shortcut.label': '优化提示词快捷键',
       'settings.shortcut.description': '默认 Ctrl+P。未划选文本时优化整段草稿；在输入框中划选文本后，只优化并替换选中内容。点击右侧按钮可录制新的快捷键；即使关闭了优化提示词按钮，快捷键仍可用。',
@@ -226,6 +232,11 @@ window.__ModuleLoader__.load({
       'settings.hint.lengthWarning': 'Very long text may display poorly. Keep it concise.',
       'settings.hint.reset': 'Reset to default',
       'settings.hint.requiresButton': 'Turn on “Show the optimize-prompt button” first.',
+      'settings.status.group': 'Optimization status animation',
+      'settings.status.label': 'Show optimization status animation',
+      'settings.status.description': 'When on, the same four-pointed star loading animation used by the optimize button appears beside the current session title in the left session list while optimization is running, followed by a brief green check after success. When off, this status indicator is hidden. The icon and loading animation of the optimize button beside the composer stay unchanged.',
+      'sessionStatus.running': 'Optimizing prompt',
+      'sessionStatus.success': 'Prompt optimization complete',
       'settings.shortcut.group': 'Keyboard shortcut',
       'settings.shortcut.label': 'Optimize-prompt shortcut',
       'settings.shortcut.description': 'Defaults to Ctrl+P. Without a selection it optimizes the whole draft; with composer text selected it optimizes and replaces only that selection. Click the button on the right to record a new shortcut. The shortcut keeps working even when the optimize-prompt button is hidden.',
@@ -273,6 +284,7 @@ window.__ModuleLoader__.load({
 
     const MAIN_STAR_PATH = 'M6.35 1.9c.22-.55 1-.55 1.22 0l.88 2.2c.09.23.27.41.5.5l2.2.88c.55.22.55 1 0 1.22l-2.2.88a.9.9 0 0 0-.5.5l-.88 2.2c-.22.55-1 .55-1.22 0l-.88-2.2a.9.9 0 0 0-.5-.5l-2.2-.88c-.55-.22-.55-1 0-1.22l2.2-.88a.9.9 0 0 0 .5-.5l.88-2.2Z'
     const SMALL_STAR_PATH = 'M11.65 9.3c.16-.4.73-.4.89 0l.4 1a.6.6 0 0 0 .32.32l1 .4c.4.16.4.73 0 .89l-1 .4a.6.6 0 0 0-.32.32l-.4 1c-.16.4-.73.4-.89 0l-.4-1a.6.6 0 0 0-.32-.32l-1-.4c-.4-.16-.4-.73 0-.89l1-.4a.6.6 0 0 0 .32-.32l.4-1Z'
+    const CHECK_PATH = 'm3.2 8.2 3 3 6.6-6.8'
     const STAR_QUARTER_CLIP_ID = 'dsh-prompt-optimizer-quarter-clip'
     /*
      * The main star is centred on (6.96, 6.09). Its four concave notches sit
@@ -400,6 +412,24 @@ window.__ModuleLoader__.load({
       }))
     }
 
+    function OptimizationSuccessIcon({ size = 14 }) {
+      return h('svg', {
+        className: 'dsh-prompt-optimizer-session-check-icon',
+        width: size,
+        height: size,
+        viewBox: '0 0 16 16',
+        fill: 'none',
+        'aria-hidden': true,
+        focusable: false,
+      }, h('path', {
+        d: CHECK_PATH,
+        stroke: 'currentColor',
+        strokeWidth: 1.8,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+      }))
+    }
+
     function CheckIcon() {
       return h('svg', {
         className: 'dsh-po-model-check',
@@ -410,7 +440,7 @@ window.__ModuleLoader__.load({
         'aria-hidden': true,
         focusable: false,
       }, h('path', {
-        d: 'm3.2 8.2 3 3 6.6-6.8',
+        d: CHECK_PATH,
         stroke: 'currentColor',
         strokeWidth: 1.7,
         strokeLinecap: 'round',
@@ -723,6 +753,7 @@ window.__ModuleLoader__.load({
         parseFiles: input.parseFiles === true,
         showButton: input.showButton !== false,
         showHint: input.showHint !== false,
+        showStatusAnimation: input.showStatusAnimation !== false,
         optimizerModel: normalizeOptimizerModel(input.optimizerModel),
         hintText: typeof input.hintText === 'string'
           ? input.hintText.replace(/\r\n?/g, '\n')
@@ -756,6 +787,7 @@ window.__ModuleLoader__.load({
             && next.parseFiles === snapshot.parseFiles
             && next.showButton === snapshot.showButton
             && next.showHint === snapshot.showHint
+            && next.showStatusAnimation === snapshot.showStatusAnimation
             && sameOptimizerModel(next.optimizerModel, snapshot.optimizerModel)
             && next.hintText === snapshot.hintText
             && sameShortcut(next.shortcut, snapshot.shortcut)) return
@@ -808,10 +840,85 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /*
+     * Per-session progress shown in the sidebar row's leading 16px cell.
+     * Running follows the in-flight optimization job; success remains for
+     * SUCCESS_STATUS_DURATION_MS after the validated result has been applied.
+     * The store outlives the composer component so switching conversations
+     * keeps the row indicator attached to the session that is optimizing.
+     */
+    const optimizationStatuses = new Map()
+    const optimizationStatusTimers = new Map()
+    const optimizationStatusListeners = new Set()
+    let optimizationStatusSnapshot = Object.freeze([])
+
+    function getOptimizationStatus(sessionId) {
+      return optimizationStatuses.get(sessionId) ?? 'idle'
+    }
+
+    function getOptimizationStatusesSnapshot() {
+      return optimizationStatusSnapshot
+    }
+
+    function subscribeOptimizationStatuses(listener) {
+      optimizationStatusListeners.add(listener)
+      return () => { optimizationStatusListeners.delete(listener) }
+    }
+
+    function publishOptimizationStatuses() {
+      optimizationStatusSnapshot = Object.freeze(
+        [...optimizationStatuses].map(([sessionId, status]) => Object.freeze({ sessionId, status })),
+      )
+      for (const listener of [...optimizationStatusListeners]) {
+        try {
+          listener()
+        } catch (error) {
+          console.error('prompt-optimizer: optimization statuses listener failed:', error)
+        }
+      }
+    }
+
+    function clearOptimizationStatusTimer(sessionId) {
+      const timer = optimizationStatusTimers.get(sessionId)
+      if (timer === undefined) return
+      clearTimeout(timer)
+      optimizationStatusTimers.delete(sessionId)
+    }
+
+    function setOptimizationStatus(sessionId, status) {
+      const next = status === 'running' || status === 'success' ? status : 'idle'
+      if (getOptimizationStatus(sessionId) === next) return
+      clearOptimizationStatusTimer(sessionId)
+      if (next === 'idle') {
+        optimizationStatuses.delete(sessionId)
+      } else {
+        optimizationStatuses.set(sessionId, next)
+      }
+      if (next === 'success') {
+        const timer = setTimeout(() => {
+          if (optimizationStatusTimers.get(sessionId) !== timer) return
+          optimizationStatusTimers.delete(sessionId)
+          if (optimizationStatuses.get(sessionId) !== 'success') return
+          optimizationStatuses.delete(sessionId)
+          publishOptimizationStatuses()
+        }, SUCCESS_STATUS_DURATION_MS)
+        optimizationStatusTimers.set(sessionId, timer)
+      }
+      publishOptimizationStatuses()
+    }
+
+    function clearAllOptimizationStatuses() {
+      for (const timer of optimizationStatusTimers.values()) clearTimeout(timer)
+      optimizationStatusTimers.clear()
+      optimizationStatuses.clear()
+      publishOptimizationStatuses()
+    }
+
     function cancelAllOptimizeJobs() {
       const jobs = [...optimizeJobs.values()]
       optimizeJobs.clear()
       optimizeJobSubscribers.clear()
+      clearAllOptimizationStatuses()
       for (const job of jobs) job.controller.abort()
     }
 
@@ -1051,6 +1158,202 @@ window.__ModuleLoader__.load({
       }
     `
 
+    /* The same four-pointed-star loading artwork as the composer button, carried
+     * in this layer so the sidebar animation also works when the button is hidden. */
+    const sessionSparkleStyles = `
+      .dsh-prompt-optimizer-icon { display: block; flex: none; }
+      .dsh-prompt-optimizer-icon--loading {
+        position: relative;
+        width: var(--dsh-po-icon-size, 16px); height: var(--dsh-po-icon-size, 16px);
+        --dsh-po-quarter-duration: 500ms;
+      }
+      .dsh-prompt-optimizer-layer {
+        position: absolute; inset: 0; display: block; width: 100%; height: 100%;
+        pointer-events: none;
+      }
+      .dsh-prompt-optimizer-state-leave {
+        opacity: 0;
+        animation: dsh-prompt-optimizer-state-out 120ms linear both;
+      }
+      .dsh-prompt-optimizer-state-enter {
+        position: absolute; inset: 0; display: block; pointer-events: none;
+        opacity: 1;
+        animation: dsh-prompt-optimizer-state-in 120ms linear both;
+      }
+      @keyframes dsh-prompt-optimizer-state-in { from { opacity: 0; } to { opacity: 1; } }
+      @keyframes dsh-prompt-optimizer-state-out { from { opacity: 1; } to { opacity: 0; } }
+      .dsh-prompt-optimizer-spin-layer {
+        position: absolute; inset: 0; display: block; pointer-events: none;
+        transform-origin: 75.59375% 71.65625%;
+      }
+      .dsh-prompt-optimizer-session-status .dsh-prompt-optimizer-spin-layer {
+        animation: dsh-prompt-optimizer-star-spin 1500ms linear infinite;
+        will-change: transform;
+      }
+      @keyframes dsh-prompt-optimizer-star-spin {
+        0% { transform: rotate(0deg); animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1); }
+        66.667%, 100% { transform: rotate(360deg); }
+      }
+      .dsh-prompt-optimizer-quarter {
+        position: absolute; inset: 0; display: block; pointer-events: none;
+        opacity: 0; will-change: opacity;
+        animation: dsh-prompt-optimizer-quarter-light var(--dsh-po-quarter-duration) linear infinite;
+      }
+      .dsh-prompt-optimizer-quarter[data-corner='right'] {
+        animation-delay: calc(var(--dsh-po-quarter-duration) * 0.25);
+      }
+      .dsh-prompt-optimizer-quarter[data-corner='bottom'] {
+        animation-delay: calc(var(--dsh-po-quarter-duration) * 0.5);
+      }
+      .dsh-prompt-optimizer-quarter[data-corner='left'] {
+        animation-delay: calc(var(--dsh-po-quarter-duration) * 0.75);
+      }
+      @keyframes dsh-prompt-optimizer-quarter-light {
+        0% { opacity: 0; }
+        25% { opacity: 1; }
+        100% { opacity: 0; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .dsh-prompt-optimizer-state-leave,
+        .dsh-prompt-optimizer-state-enter { animation: none; }
+        .dsh-prompt-optimizer-icon--loading { --dsh-po-quarter-duration: 1000ms; }
+        .dsh-prompt-optimizer-session-status .dsh-prompt-optimizer-spin-layer { animation-duration: 2400ms; }
+        .dsh-prompt-optimizer-session-check-icon { animation: none; }
+      }
+    `
+
+    /*
+     * Sidebar Session-row status. A frame-level marker is anchored over the
+     * 16px leading cell before the row title, so it also remains visible while
+     * the host row shows its own running or pending state dot. The host seat
+     * itself only accepts decorations while its primary state is idle.
+     */
+    const sessionStatusStyles = sessionSparkleStyles + `
+      /* While our marker owns the leading cell, hide the host's dot underneath. */
+      [data-prompt-optimizer-row-status] > span:first-child { visibility: hidden; }
+      .dsh-prompt-optimizer-session-status {
+        position: fixed; z-index: 30; pointer-events: none;
+        display: inline-flex; align-items: center; justify-content: center;
+        box-sizing: border-box; width: 16px; height: 20px;
+        color: var(--dsw-alias-label-tertiary);
+      }
+      .dsh-prompt-optimizer-session-status[data-status='success'] {
+        color: var(--dsw-alias-state-success-primary);
+      }
+      .dsh-prompt-optimizer-session-status-label {
+        position: absolute; width: 1px; height: 1px; overflow: hidden;
+        clip: rect(0 0 0 0); white-space: nowrap;
+      }
+      .dsh-prompt-optimizer-session-check-icon {
+        display: block; flex: none; transform-origin: 50% 50%;
+        animation: dsh-prompt-optimizer-session-check-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+      }
+      @keyframes dsh-prompt-optimizer-session-check-in {
+        from { opacity: 0; transform: scale(0.75); }
+        to { opacity: 1; transform: scale(1); }
+      }
+    `
+
+    const STATUS_ROW_ATTRIBUTE = 'data-prompt-optimizer-row-status'
+    const STATUS_ROW_POLL_MS = 100
+
+    function findOptimizingSessionRow(sessionId) {
+      try {
+        if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return null
+        for (const row of document.querySelectorAll('[data-row-key]')) {
+          if (row.getAttribute('data-row-key') === `session:${sessionId}`) return row
+        }
+      } catch (_error) { /* no DOM available */ }
+      return null
+    }
+
+    const EMPTY_OPTIMIZATION_STATUSES = Object.freeze([])
+
+    function sameStatusPositions(left, right) {
+      const leftKeys = Object.keys(left)
+      const rightKeys = Object.keys(right)
+      if (leftKeys.length !== rightKeys.length) return false
+      return leftKeys.every(key => (
+        Object.prototype.hasOwnProperty.call(right, key)
+        && left[key].left === right[key].left
+        && left[key].top === right[key].top
+      ))
+    }
+
+    function SessionRowStatusLayer({ t }) {
+      const prefs = useSyncExternalStore(preferences.subscribe, preferences.getSnapshot, preferences.getSnapshot)
+      const statuses = useSyncExternalStore(
+        subscribeOptimizationStatuses,
+        getOptimizationStatusesSnapshot,
+        getOptimizationStatusesSnapshot,
+      )
+      const active = prefs.showStatusAnimation ? statuses : EMPTY_OPTIMIZATION_STATUSES
+      const [positions, setPositions] = useState({})
+      useLayoutEffect(() => {
+        if (active.length === 0) return undefined
+        if (typeof document === 'undefined' || typeof window === 'undefined') return undefined
+        let live = true
+        let marked = new Map()
+        let last = {}
+        const update = () => {
+          if (!live) return
+          const nextMarked = new Map()
+          for (const entry of active) {
+            const row = findOptimizingSessionRow(entry.sessionId)
+            if (row !== null) nextMarked.set(entry.sessionId, row)
+          }
+          for (const [sessionId, row] of marked) {
+            if (!nextMarked.has(sessionId)) row.removeAttribute(STATUS_ROW_ATTRIBUTE)
+          }
+          for (const entry of active) {
+            const row = nextMarked.get(entry.sessionId)
+            if (row !== undefined) row.setAttribute(STATUS_ROW_ATTRIBUTE, entry.status)
+          }
+          marked = nextMarked
+          const next = {}
+          for (const [sessionId, row] of nextMarked) {
+            const slot = row.firstElementChild
+            if (slot === null) continue
+            const rect = slot.getBoundingClientRect()
+            next[sessionId] = { left: rect.left, top: rect.top }
+          }
+          if (!sameStatusPositions(last, next)) {
+            last = next
+            setPositions(next)
+          }
+        }
+        update()
+        const timer = setInterval(update, STATUS_ROW_POLL_MS)
+        window.addEventListener('resize', update)
+        document.addEventListener('scroll', update, true)
+        return () => {
+          live = false
+          clearInterval(timer)
+          window.removeEventListener('resize', update)
+          document.removeEventListener('scroll', update, true)
+          for (const row of marked.values()) row.removeAttribute(STATUS_ROW_ATTRIBUTE)
+        }
+      }, [active])
+      if (active.length === 0) return null
+      const children = [h('style', { key: 'style' }, sessionStatusStyles)]
+      for (const entry of active) {
+        const position = positions[entry.sessionId]
+        if (position === undefined) continue
+        const running = entry.status === 'running'
+        const label = t(running ? 'sessionStatus.running' : 'sessionStatus.success')
+        children.push(h('span', {
+          key: entry.sessionId,
+          className: 'dsh-prompt-optimizer-session-status',
+          'data-prompt-optimizer-session-status': '',
+          'data-status': entry.status,
+          style: { left: `${position.left}px`, top: `${position.top}px` },
+        },
+          running ? h(SparkleIcon, { loading: true }) : h(OptimizationSuccessIcon, { size: 14 }),
+          h('span', { className: 'dsh-prompt-optimizer-session-status-label' }, label)))
+      }
+      return h(React.Fragment, null, children)
+    }
+
     function feedbackReducer(state, action) {
       switch (action.type) {
         case 'show':
@@ -1138,16 +1441,19 @@ window.__ModuleLoader__.load({
         const job = optimizeJobs.get(forSessionId)
         if (job === undefined) {
           setLoading(false)
+          if (getOptimizationStatus(forSessionId) === 'running') setOptimizationStatus(forSessionId, 'idle')
           return
         }
         if (job.state === 'running') {
           setLoading(true)
+          setOptimizationStatus(forSessionId, 'running')
           return
         }
 
         // Claim the settled job before validation so it is handled exactly once.
         optimizeJobs.delete(forSessionId)
         setLoading(false)
+        setOptimizationStatus(forSessionId, 'idle')
         const now = latest.current
         // A selection optimization can be started from the context menu while
         // the toolbar button is hidden, so only the button-owned whole-draft
@@ -1243,6 +1549,7 @@ window.__ModuleLoader__.load({
             ? t(value.context.truncated ? 'successContextTruncated' : 'successContext')
             : t('success')
         }
+        setOptimizationStatus(forSessionId, 'success')
         showFeedback('success', successText, fileWarnings > 0 ? 9000 : undefined)
       }, [showFeedback, t])
 
@@ -1316,6 +1623,7 @@ window.__ModuleLoader__.load({
           source,
         }
         optimizeJobs.set(activeSessionId, job)
+        setOptimizationStatus(activeSessionId, 'running')
         resetFeedback()
         notifyOptimizeJob(activeSessionId)
         void (async () => {
@@ -1362,8 +1670,10 @@ window.__ModuleLoader__.load({
             currentJob.controller.abort()
             notifyOptimizeJob(activeSessionId)
             resetFeedback()
+            setOptimizationStatus(activeSessionId, 'idle')
           } else {
             setLoading(false)
+            setOptimizationStatus(activeSessionId, 'idle')
           }
           return
         }
@@ -1586,24 +1896,26 @@ window.__ModuleLoader__.load({
       }
     `
 
-    function SettingsSwitch({ checked, onChange, label, disabled = false }) {
+    function SettingsSwitch({ checked, onChange, label, descriptionId, disabled = false }) {
       return h('button', {
         type: 'button',
         role: 'switch',
         className: 'dsh-po-switch',
         'aria-checked': checked ? 'true' : 'false',
         'aria-label': label,
+        'aria-describedby': descriptionId,
         disabled,
         onClick: () => { onChange(!checked) },
       }, h('span', { className: 'dsh-po-switch-thumb' }))
     }
 
     function SettingsSwitchRow({ title, description, checked, onChange, disabled = false }) {
+      const descriptionId = useId()
       return h('div', { className: 'dsh-po-settings-row' },
         h('div', { className: 'dsh-po-settings-row-text' },
           h('div', { className: 'dsh-po-settings-row-title' }, title),
-          h('div', { className: 'dsh-po-settings-row-desc' }, description)),
-        h(SettingsSwitch, { checked, onChange, label: title, disabled }))
+          h('div', { id: descriptionId, className: 'dsh-po-settings-row-desc' }, description)),
+        h(SettingsSwitch, { checked, onChange, label: title, descriptionId, disabled }))
     }
 
     function OptimizerModelRow({ t, value, onChange, loadModelCatalog }) {
@@ -2085,6 +2397,15 @@ window.__ModuleLoader__.load({
                     disabled: prefs.hintText === '' || !hintTextEditable,
                     onClick: () => preferences.update({ hintText: '' }),
                   }, t('settings.hint.reset')))))),
+        h('section', { className: 'dsh-po-settings-group', 'aria-labelledby': `${id}-status-group` },
+          h('h3', { id: `${id}-status-group`, className: 'dsh-po-settings-group-title' }, t('settings.status.group')),
+          h('div', { className: 'dsh-po-settings-card' },
+            h(SettingsSwitchRow, {
+              title: t('settings.status.label'),
+              description: t('settings.status.description'),
+              checked: prefs.showStatusAnimation,
+              onChange: next => preferences.update({ showStatusAnimation: next }),
+            }))),
         h('section', { className: 'dsh-po-settings-group', 'aria-labelledby': `${id}-shortcut-group` },
           h('h3', { id: `${id}-shortcut-group`, className: 'dsh-po-settings-group-title' }, t('settings.shortcut.group')),
           h('div', { className: 'dsh-po-settings-card' },
@@ -2539,6 +2860,12 @@ window.__ModuleLoader__.load({
             locale: NS,
             inject: () => ({ optimizePrompt, readDraftAttachments, contextMenus: scope.get('contextMenus') }),
           }, OptimizePromptButton))
+          scope.slots.inject('shell.overlay', () => scope.slots.register({
+            name: 'shell.overlay',
+            id: 'prompt-optimizer.session-status-layer',
+            order: 10,
+            locale: NS,
+          }, SessionRowStatusLayer))
           scope.slots.inject('settings.section', () => scope.slots.register({
             name: 'settings.section',
             id: 'prompt-optimizer',

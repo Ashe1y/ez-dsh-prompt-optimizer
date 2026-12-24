@@ -263,6 +263,7 @@ async function createClientHarness(options = {}) {
   const react = createFakeReact()
   const timers = new Map()
   let nextTimerId = 1
+  let nextIntervalId = 1
   let now = 0
   const storage = new Map()
   const menuRegistrations = []
@@ -293,8 +294,10 @@ async function createClientHarness(options = {}) {
     console,
     Date,
     clearTimeout(id) { timers.delete(id) },
+    clearInterval() {},
     performance,
     queueMicrotask,
+    setInterval() { return nextIntervalId++ },
     setTimeout(callback, delay = 0) {
       const id = nextTimerId++
       timers.set(id, { at: now + Number(delay), callback })
@@ -313,6 +316,7 @@ async function createClientHarness(options = {}) {
 
   let OptimizePromptButton
   let PromptOptimizerSettings
+  let SessionRowStatusLayer
   const scope = {
     effect(effect) { effect() },
     get(name) { return services[name] },
@@ -324,6 +328,9 @@ async function createClientHarness(options = {}) {
         slotRegistrations.push({ entry, component })
         if (entry.name === 'conversation.input.activity') OptimizePromptButton = component
         if (entry.name === 'settings.section') PromptOptimizerSettings = component
+        if (entry.name === 'shell.overlay' && entry.id === 'prompt-optimizer.session-status-layer') {
+          SessionRowStatusLayer = component
+        }
         return () => {}
       },
     },
@@ -334,6 +341,7 @@ async function createClientHarness(options = {}) {
   })
   assert.equal(typeof OptimizePromptButton, 'function')
   assert.equal(typeof PromptOptimizerSettings, 'function')
+  assert.equal(typeof SessionRowStatusLayer, 'function')
 
   return {
     mount(props) {
@@ -341,6 +349,9 @@ async function createClientHarness(options = {}) {
     },
     mountSettings(props) {
       return react.mount(PromptOptimizerSettings, props)
+    },
+    mountSessionStatus(props) {
+      return react.mount(SessionRowStatusLayer, props)
     },
     unmount: react.unmount,
     getTree: react.getTree,
@@ -391,6 +402,42 @@ function createSettingsProps() {
   return {
     t: key => key,
     loadModelCatalog: async () => ({ groups: [], failureCount: 0 }),
+  }
+}
+
+function createLayerProps() {
+  return { t: key => key }
+}
+
+function createFakeSessionRow(sessionId, rect) {
+  const attributes = new Map([['data-row-key', `session:${sessionId}`]])
+  return {
+    rect,
+    attributes,
+    firstElementChild: { getBoundingClientRect() { return rect } },
+    getAttribute(name) { return attributes.has(name) ? attributes.get(name) : null },
+    setAttribute(name, value) { attributes.set(name, String(value)) },
+    removeAttribute(name) { attributes.delete(name) },
+  }
+}
+
+function createSessionRowsView() {
+  const rows = []
+  const events = createWindowEventTarget()
+  const document = Object.assign(events, {
+    querySelectorAll(selector) {
+      return selector === '[data-row-key]' ? rows : []
+    },
+  })
+  return {
+    rows,
+    events,
+    document,
+    add(sessionId, rect) {
+      const row = createFakeSessionRow(sessionId, rect)
+      rows.push(row)
+      return row
+    },
   }
 }
 
@@ -671,6 +718,291 @@ test('the optimize logo hollows the large star into a continuous clockwise glow 
   resolveOptimization({ ok: true, value: { ok: true, text: '不应被应用' } })
   await settle()
   assert.equal(findElement(harness.getTree(), byClass('dsh-prompt-optimizer-feedback')), undefined)
+})
+
+test('the frame-level status layer is registered and the composer button keeps its original idle and loading artwork', async () => {
+  const harness = await createClientHarness()
+  const registration = harness.slotRegistrations.find(({ entry }) => (
+    entry.name === 'shell.overlay' && entry.id === 'prompt-optimizer.session-status-layer'
+  ))
+  assert.ok(registration, 'the status layer must be contributed to the frame-level overlay')
+  assert.equal(registration.entry.order, 10)
+  assert.equal(registration.entry.locale, 'promptOptimizer')
+  assert.equal(registration.component.name, 'SessionRowStatusLayer')
+  assert.equal(
+    harness.slotRegistrations.some(({ entry }) => entry.name === 'sidebar.session.row.leading'),
+    false,
+    'the status must not depend on the idle-only leading seat',
+  )
+
+  harness.mountSessionStatus(createLayerProps())
+  await settle()
+  assert.equal(harness.getTree(), null, 'with no active optimization the overlay renders nothing')
+  harness.unmount()
+
+  let resolveOptimization
+  const initial = harness.mount(createProps(() => new Promise((resolve) => { resolveOptimization = resolve })))
+  assert.equal(findElement(initial, byClass('dsh-prompt-optimizer-button')).props.children.type.name, 'SparkleIcon')
+  await findElement(initial, byClass('dsh-prompt-optimizer-button')).props.onClick()
+  await settle()
+  const button = findElement(harness.getTree(), byClass('dsh-prompt-optimizer-button'))
+  assert.equal(button.props['data-loading'], 'true')
+  assert.equal(button.props['data-status'], undefined)
+  assert.equal(button.props.children.type.name, 'SparkleIcon', 'the composer button keeps the original star animation')
+  assert.equal(button.props.children.props.loading, true)
+  harness.unmount()
+  resolveOptimization({ ok: true, value: { ok: true, text: '后台完成但未挂载的结果' } })
+})
+
+test('the frame-level marker covers the session row leading cell for busy rows, then shows a green check for 2.4 seconds after success', async () => {
+  const view = createSessionRowsView()
+  const row = view.add('session-1', { left: 44, top: 100 })
+  const otherRow = view.add('session-2', { left: 44, top: 132 })
+  const harness = await createClientHarness({ window: view.events, document: view.document })
+  let resolveOptimization
+  const optimize = () => new Promise((resolve) => { resolveOptimization = resolve })
+  harness.mount(createProps(optimize))
+  await findElement(harness.getTree(), byClass('dsh-prompt-optimizer-button')).props.onClick()
+  await settle()
+  harness.unmount()
+
+  harness.mountSessionStatus(createLayerProps())
+  await settle()
+  let tree = harness.getTree()
+  assert.ok(tree)
+  let styleElement = findElement(tree, node => node.type === 'style')
+  assert.ok(styleElement)
+  let marker = findElement(tree, byClass('dsh-prompt-optimizer-session-status'))
+  assert.ok(marker, 'the marker must be present for a session row that already has a host status dot')
+  assert.notEqual(marker.type, 'button')
+  assert.equal(marker.props['data-prompt-optimizer-session-status'], '')
+  assert.equal(marker.props['data-status'], 'running')
+  assert.equal(marker.props.style.left, '44px')
+  assert.equal(marker.props.style.top, '100px')
+  assert.equal(row.getAttribute('data-prompt-optimizer-row-status'), 'running')
+  assert.equal(otherRow.getAttribute('data-prompt-optimizer-row-status'), null, 'only the optimizing session row is covered')
+  const [logoElement, runningLabel] = marker.props.children
+  assert.equal(logoElement.type.name, 'SparkleIcon', 'the sidebar uses the same four-pointed-star logo animation as the button')
+  assert.equal(logoElement.props.loading, true)
+  const loadingLogo = logoElement.type(logoElement.props)
+  assert.equal(loadingLogo.type, 'span')
+  assert.equal(loadingLogo.props.className, 'dsh-prompt-optimizer-icon dsh-prompt-optimizer-icon--loading')
+  assert.equal(loadingLogo.props.style['--dsh-po-icon-size'], '16px')
+  assert.equal(loadingLogo.props['aria-hidden'], true)
+  const [idleLayer, stateEnter] = loadingLogo.props.children
+  assert.equal(idleLayer.props.className, 'dsh-prompt-optimizer-layer dsh-prompt-optimizer-state-leave')
+  assert.equal(stateEnter.props.className, 'dsh-prompt-optimizer-state-enter')
+  const [baseLayer, spinLayer, quarterLayers] = stateEnter.props.children
+  assert.equal(findElement(baseLayer, byClass('dsh-prompt-optimizer-star-main')).props.fill, 'none')
+  assert.equal(findElement(spinLayer, byClass('dsh-prompt-optimizer-star-small')).props.fill, 'currentColor')
+  assert.ok(Array.isArray(quarterLayers), 'the four clockwise quarter pulses are reused in the sidebar')
+  assert.equal(quarterLayers.length, 4)
+  assert.deepEqual(Array.from(quarterLayers, quarter => quarter.props['data-corner']), ['top', 'right', 'bottom', 'left'])
+  for (const quarter of quarterLayers) {
+    assert.equal(quarter.props.className, 'dsh-prompt-optimizer-quarter')
+  }
+  assert.equal(runningLabel.props.className, 'dsh-prompt-optimizer-session-status-label')
+  assert.equal(runningLabel.props.children, 'sessionStatus.running')
+
+  const style = styleElement.props.children
+  assert.match(style, /\[data-prompt-optimizer-row-status\] > span:first-child \{ visibility: hidden; \}/)
+  assert.match(style, /\.dsh-prompt-optimizer-session-status \{\s*position: fixed; z-index: 30; pointer-events: none;\s*display: inline-flex; align-items: center; justify-content: center;\s*box-sizing: border-box; width: 16px; height: 20px;\s*color: var\(--dsw-alias-label-tertiary\);\s*\}/)
+  assert.doesNotMatch(style, /:not\(:only-child\)/, 'the marker is portaled/overlaid rather than limited to an only child of the leading slot')
+  assert.match(style, /\.dsh-prompt-optimizer-session-status\[data-status='success'\] \{\s*color: var\(--dsw-alias-state-success-primary\);\s*\}/)
+  assert.match(style, /\.dsh-prompt-optimizer-session-status-label \{\s*position: absolute; width: 1px; height: 1px; overflow: hidden;\s*clip: rect\(0 0 0 0\); white-space: nowrap;\s*\}/)
+  assert.match(style, /\.dsh-prompt-optimizer-session-check-icon \{\s*display: block; flex: none; transform-origin: 50% 50%;\s*animation: dsh-prompt-optimizer-session-check-in 180ms cubic-bezier\(0\.2, 0\.8, 0\.2, 1\) both;\s*\}/)
+  assert.match(style, /@keyframes dsh-prompt-optimizer-session-check-in \{\s*from \{ opacity: 0; transform: scale\(0\.75\); \}\s*to \{ opacity: 1; transform: scale\(1\); \}\s*\}/)
+  assert.match(style, /\.dsh-prompt-optimizer-icon \{ display: block; flex: none; \}/)
+  assert.match(style, /\.dsh-prompt-optimizer-icon--loading \{\s*position: relative;\s*width: var\(--dsh-po-icon-size, 16px\); height: var\(--dsh-po-icon-size, 16px\);\s*--dsh-po-quarter-duration: 500ms;\s*\}/)
+  assert.match(style, /\.dsh-prompt-optimizer-state-leave \{\s*opacity: 0;\s*animation: dsh-prompt-optimizer-state-out 120ms linear both;\s*\}/)
+  assert.match(style, /\.dsh-prompt-optimizer-state-enter \{\s*position: absolute; inset: 0; display: block; pointer-events: none;\s*opacity: 1;\s*animation: dsh-prompt-optimizer-state-in 120ms linear both;\s*\}/)
+  assert.match(style, /\.dsh-prompt-optimizer-session-status \.dsh-prompt-optimizer-spin-layer \{\s*animation: dsh-prompt-optimizer-star-spin 1500ms linear infinite;\s*will-change: transform;\s*\}/)
+  assert.match(style, /@keyframes dsh-prompt-optimizer-star-spin \{\s*0% \{ transform: rotate\(0deg\); animation-timing-function: cubic-bezier\(0\.45, 0, 0\.55, 1\); \}\s*66\.667%, 100% \{ transform: rotate\(360deg\); \}\s*\}/)
+  assert.match(style, /\.dsh-prompt-optimizer-quarter \{\s*position: absolute; inset: 0; display: block; pointer-events: none;\s*opacity: 0; will-change: opacity;\s*animation: dsh-prompt-optimizer-quarter-light var\(--dsh-po-quarter-duration\) linear infinite;\s*\}/)
+  assert.match(style, /@keyframes dsh-prompt-optimizer-quarter-light \{\s*0% \{ opacity: 0; \}\s*25% \{ opacity: 1; \}\s*100% \{ opacity: 0; \}\s*\}/)
+  assert.match(style, /@media \(prefers-reduced-motion: reduce\) \{\s*\.dsh-prompt-optimizer-state-leave,\s*\.dsh-prompt-optimizer-state-enter \{ animation: none; \}\s*\.dsh-prompt-optimizer-icon--loading \{ --dsh-po-quarter-duration: 1000ms; \}\s*\.dsh-prompt-optimizer-session-status \.dsh-prompt-optimizer-spin-layer \{ animation-duration: 2400ms; \}\s*\.dsh-prompt-optimizer-session-check-icon \{ animation: none; \}\s*\}/)
+  assert.doesNotMatch(style, /dsh-prompt-optimizer-spinner/, 'the old ring spinner is no longer used by the sidebar marker')
+
+  // Sidebar scrolling or resizes move the marker with the host's leading cell.
+  row.rect.left = 60
+  row.rect.top = 110
+  view.events.dispatch('scroll', {})
+  await settle()
+  marker = findElement(harness.getTree(), byClass('dsh-prompt-optimizer-session-status'))
+  assert.equal(marker.props.style.left, '60px')
+  assert.equal(marker.props.style.top, '110px')
+
+  // Returning to the composer lets the validated result settle.
+  harness.unmount()
+  assert.equal(row.getAttribute('data-prompt-optimizer-row-status'), null, 'unmounting the layer restores the host status dot')
+  harness.mount(createProps(optimize))
+  await settle()
+  assert.equal(findElement(harness.getTree(), byClass('dsh-prompt-optimizer-button')).props['data-loading'], 'true')
+  resolveOptimization({ ok: true, value: { ok: true, text: '优化后的提示词' } })
+  await settle()
+  const settledButton = findElement(harness.getTree(), byClass('dsh-prompt-optimizer-button'))
+  assert.equal(settledButton.props['data-loading'], 'false')
+  assert.equal(settledButton.props['data-status'], undefined)
+  assert.equal(settledButton.props.children.type.name, 'SparkleIcon')
+  assert.equal(settledButton.props.children.props.loading, false)
+  assert.equal(findElement(harness.getTree(), byClass('dsh-prompt-optimizer-feedback')).props.children, 'success')
+  harness.unmount()
+
+  harness.mountSessionStatus(createLayerProps())
+  await settle()
+  tree = harness.getTree()
+  assert.ok(tree, 'the success check belongs to the session list, not the composer button')
+  styleElement = findElement(tree, node => node.type === 'style')
+  marker = findElement(tree, byClass('dsh-prompt-optimizer-session-status'))
+  assert.equal(marker.props['data-status'], 'success')
+  assert.equal(row.getAttribute('data-prompt-optimizer-row-status'), 'success')
+  const [checkElement, successLabel] = marker.props.children
+  assert.equal(checkElement.type.name, 'OptimizationSuccessIcon')
+  const checkSvg = checkElement.type(checkElement.props)
+  assert.equal(checkSvg.type, 'svg')
+  assert.equal(checkSvg.props.className, 'dsh-prompt-optimizer-session-check-icon')
+  assert.equal(checkSvg.props.width, 14)
+  assert.equal(checkSvg.props.height, 14)
+  assert.equal(checkSvg.props['aria-hidden'], true)
+  assert.equal(checkSvg.props.children.type, 'path')
+  assert.equal(checkSvg.props.children.props.d, 'm3.2 8.2 3 3 6.6-6.8')
+  assert.equal(checkSvg.props.children.props.stroke, 'currentColor', 'the check inherits the success color from its status mark')
+  assert.equal(checkSvg.props.children.props.strokeWidth, 1.8)
+  assert.equal(checkSvg.props.children.props.strokeLinecap, 'round')
+  assert.equal(checkSvg.props.children.props.strokeLinejoin, 'round')
+  assert.equal(successLabel.props.className, 'dsh-prompt-optimizer-session-status-label')
+  assert.equal(successLabel.props.children, 'sessionStatus.success')
+  assert.match(styleElement.props.children, /data-status='success'[^}]*color: var\(--dsw-alias-state-success-primary\)/)
+
+  harness.tick(2399)
+  await settle()
+  marker = findElement(harness.getTree(), byClass('dsh-prompt-optimizer-session-status'))
+  assert.equal(marker.props['data-status'], 'success', 'the check stays for the full visible duration')
+  harness.tick(1)
+  await settle()
+  assert.equal(harness.getTree(), null, 'the frame-level status clears once the completion check expires')
+  assert.equal(row.getAttribute('data-prompt-optimizer-row-status'), null)
+})
+
+test('the status animation switch persists and only controls the frame-level marker', async () => {
+  const key = 'dsh.prompt-optimizer.preferences.v1'
+  const view = createSessionRowsView()
+  const row = view.add('session-1', { left: 44, top: 100 })
+  const harness = await createClientHarness({ window: view.events, document: view.document })
+  harness.mountSettings(createSettingsProps())
+  await settle()
+
+  const statusSwitch = () => findSettingsSwitch(harness.getTree(), 'settings.status.label')
+  assert.equal(statusSwitch().props.checked, true)
+  assert.notEqual(statusSwitch().props.disabled, true)
+  const statusRow = statusSwitch()
+  const statusRowTree = statusRow.type(statusRow.props)
+  const statusDescription = findElement(statusRowTree, byClass('dsh-po-settings-row-desc'))
+  const statusToggleElement = findElement(statusRowTree, node => typeof node.type === 'function' && node.type.name === 'SettingsSwitch')
+  const statusToggle = statusToggleElement.type(statusToggleElement.props)
+  assert.ok(statusDescription.props.id)
+  assert.equal(statusToggle.props['aria-describedby'], statusDescription.props.id)
+  assert.equal(statusRow.props.description, 'settings.status.description')
+
+  statusSwitch().props.onChange(false)
+  await settle()
+  assert.equal(statusSwitch().props.checked, false)
+  assert.equal(JSON.parse(harness.storage.get(key)).showStatusAnimation, false)
+
+  harness.unmount()
+  let resolveOptimization
+  const optimize = () => new Promise((resolve) => { resolveOptimization = resolve })
+  harness.mount(createProps(optimize))
+  await findElement(harness.getTree(), byClass('dsh-prompt-optimizer-button')).props.onClick()
+  await settle()
+  const loadingButton = findElement(harness.getTree(), byClass('dsh-prompt-optimizer-button'))
+  assert.equal(loadingButton.props['data-loading'], 'true')
+  assert.equal(loadingButton.props.children.type.name, 'SparkleIcon', 'switching the row status off must not change the composer animation')
+  assert.equal(loadingButton.props.children.props.loading, true)
+  harness.unmount()
+  harness.mountSessionStatus(createLayerProps())
+  await settle()
+  assert.equal(harness.getTree(), null, 'the row indicator is hidden while the switch is off')
+  assert.equal(row.getAttribute('data-prompt-optimizer-row-status'), null)
+  harness.unmount()
+
+  harness.mountSettings(createSettingsProps())
+  await settle()
+  assert.equal(statusSwitch().props.checked, false, 'the saved setting survives a remount')
+  statusSwitch().props.onChange(true)
+  await settle()
+  assert.equal(statusSwitch().props.checked, true)
+  assert.equal(JSON.parse(harness.storage.get(key)).showStatusAnimation, true)
+  harness.unmount()
+
+  harness.mountSessionStatus(createLayerProps())
+  await settle()
+  let marker = findElement(harness.getTree(), byClass('dsh-prompt-optimizer-session-status'))
+  assert.ok(marker, 'turning the setting back on shows the in-flight status again')
+  assert.equal(marker.props['data-status'], 'running')
+  assert.equal(row.getAttribute('data-prompt-optimizer-row-status'), 'running')
+  harness.unmount()
+
+  harness.mount(createProps(optimize))
+  await settle()
+  resolveOptimization({ ok: true, value: { ok: true, text: '重新开启后的成功结果' } })
+  await settle()
+  harness.unmount()
+  harness.mountSessionStatus(createLayerProps())
+  await settle()
+  marker = findElement(harness.getTree(), byClass('dsh-prompt-optimizer-session-status'))
+  assert.ok(marker)
+  assert.equal(marker.props['data-status'], 'success')
+  assert.equal(row.getAttribute('data-prompt-optimizer-row-status'), 'success')
+})
+
+test('cancelled, failed, and unapplied optimizations leave no completion check in the session row', async () => {
+  // Cancel while the request is still pending.
+  let harness = await createClientHarness()
+  let resolveCancelled
+  harness.mount(createProps(() => new Promise((resolve) => { resolveCancelled = resolve })))
+  await findElement(harness.getTree(), byClass('dsh-prompt-optimizer-button')).props.onClick()
+  await settle()
+  await findElement(harness.getTree(), byClass('dsh-prompt-optimizer-button')).props.onClick()
+  await settle()
+  harness.unmount()
+  harness.mountSessionStatus(createLayerProps())
+  await settle()
+  assert.equal(harness.getTree(), null)
+  resolveCancelled({ ok: true, value: { ok: true, text: '不应被应用' } })
+  await settle()
+  assert.equal(harness.getTree(), null)
+  harness.unmount()
+
+  // A model failure reports an error and clears the row status.
+  harness = await createClientHarness()
+  harness.mount(createProps(async () => ({ ok: false, error: { code: 'failed', message: 'provider unavailable' } })))
+  await findElement(harness.getTree(), byClass('dsh-prompt-optimizer-button')).props.onClick()
+  await settle()
+  assert.equal(findElement(harness.getTree(), byClass('dsh-prompt-optimizer-feedback')).props['data-level'], 'error')
+  harness.unmount()
+  harness.mountSessionStatus(createLayerProps())
+  await settle()
+  assert.equal(harness.getTree(), null)
+  harness.unmount()
+
+  // A draft changed while waiting protects the draft and never shows the check.
+  harness = await createClientHarness()
+  let resolveStale
+  const session = createSessionProps(() => new Promise((resolve) => { resolveStale = resolve }))
+  harness.mount(session.props)
+  await findElement(harness.getTree(), byClass('dsh-prompt-optimizer-button')).props.onClick()
+  await settle()
+  session.state.draft = '等待期间修改过的草稿'
+  session.state.draftRev += 1
+  resolveStale({ ok: true, value: { ok: true, text: '不应覆盖草稿' } })
+  await settle()
+  assert.equal(session.state.draft, '等待期间修改过的草稿')
+  assert.equal(findElement(harness.getTree(), byClass('dsh-prompt-optimizer-feedback')).props.children, 'error.stale')
+  harness.unmount()
+  harness.mountSessionStatus(createLayerProps())
+  await settle()
+  assert.equal(harness.getTree(), null)
 })
 
 test('loading status stays visible when the idle hover hint is turned off', async () => {
