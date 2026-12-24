@@ -1,6 +1,6 @@
 {
   "name": "ez-dsh-prompt-optimizer",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "这是一个用于优化 DSH 提示词草稿的插件：在输入框旁点一下星芒按钮，就能用当前会话模型或指定的优化模型重写草稿，让提示词更清晰、更具体。",
   "keywords": [
     "dsh",
